@@ -473,6 +473,19 @@
             document.getElementById('lang-popup-modal').classList.add('hidden');
             applyStaticTranslations();
 
+            try {
+                const tgUserId = tg && tg.initDataUnsafe && tg.initDataUnsafe.user ? tg.initDataUnsafe.user.id : null;
+                if (tgUserId) {
+                    await fetch(`${API_BASE}/api/set-user-lang`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ user_id: tgUserId, lang: langCode })
+                    });
+                }
+            } catch (err) {
+                console.error("Sync language to backend failed:", err);
+            }
+
             if (videosData.length > 0) {
                 await prepareLocalizedVideos(videosData);
                 await renderVideos();

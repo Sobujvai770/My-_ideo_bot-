@@ -252,6 +252,36 @@ def get_videos():
         res.headers.add("Access-Control-Allow-Origin", "*")
         return res, 200
 
+@app.route('/api/set-user-lang', methods=['POST', 'OPTIONS'])
+def api_set_user_lang():
+    if request.method == 'OPTIONS':
+        response = jsonify({'status': 'OK'})
+        response.headers.add("Access-Control-Allow-Origin", "*")
+        response.headers.add("Access-Control-Allow-Headers", "Content-Type")
+        response.headers.add("Access-Control-Allow-Methods", "POST")
+        return response
+
+    try:
+        req_data = request.get_json(silent=True) or {}
+        raw_user_id = req_data.get("user_id")
+        lang_code = str(req_data.get("lang") or "").strip().lower()
+
+        if not raw_user_id or lang_code not in SUPPORTED_LANGS:
+            res = jsonify({"status": "error", "message": "Valid user_id and lang are required"})
+            res.headers.add("Access-Control-Allow-Origin", "*")
+            return res, 400
+
+        user_id = int(raw_user_id)
+        saved_lang = set_user_lang(user_id, lang_code)
+
+        res = jsonify({"status": "success", "user_id": user_id, "lang": saved_lang})
+        res.headers.add("Access-Control-Allow-Origin", "*")
+        return res, 200
+    except Exception as e:
+        res = jsonify({"status": "error", "message": str(e)})
+        res.headers.add("Access-Control-Allow-Origin", "*")
+        return res, 500
+
 @app.route('/api/save-video', methods=['POST', 'OPTIONS'])
 def save_video():
     if request.method == 'OPTIONS':
@@ -545,7 +575,7 @@ def callback_set_lang(call):
     saved_lang = set_user_lang(user_id, chosen_code)
 
     pending_vid_key = None
-    msg_text = call.message.text or ""
+    msg_text = (call.message.text or "") + "\n" + (call.message.caption or "")
     if "[vid:" in msg_text and "]" in msg_text:
         try:
             start_idx = msg_text.index("[vid:") + 5
@@ -556,12 +586,19 @@ def callback_set_lang(call):
 
     bot.answer_callback_query(call.id, tr(saved_lang, "lang_saved"))
 
-    bot.edit_message_text(
-        f"{tr(saved_lang, 'lang_saved')}\n\n{tr(saved_lang, 'welcome')}",
-        chat_id=call.message.chat.id,
-        message_id=call.message.message_id,
-        reply_markup=build_main_menu_keyboard(saved_lang)
-    )
+    try:
+        bot.edit_message_text(
+            f"{tr(saved_lang, 'lang_saved')}\n\n{tr(saved_lang, 'welcome')}",
+            chat_id=call.message.chat.id,
+            message_id=call.message.message_id,
+            reply_markup=build_main_menu_keyboard(saved_lang)
+        )
+    except Exception:
+        bot.send_message(
+            call.message.chat.id,
+            f"{tr(saved_lang, 'lang_saved')}\n\n{tr(saved_lang, 'welcome')}",
+            reply_markup=build_main_menu_keyboard(saved_lang)
+        )
 
     if pending_vid_key:
         deliver_video_to_user(call.message.chat.id, saved_lang, pending_vid_key)

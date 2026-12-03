@@ -231,12 +231,13 @@ def build_main_menu_keyboard(lang_code):
 def home():
     return "Bot and MongoDB API are running and alive!"
 
+
 @app.route('/api/bot-stats', methods=['GET'])
 def bot_stats():
     try:
         total_users = users_collection.count_documents({})
         total_videos = videos_collection.count_documents({})
-        
+
         ten_minutes_ago = datetime.utcnow() - timedelta(minutes=10)
         live_users = users_collection.count_documents({"last_active": {"$gte": ten_minutes_ago}})
 
@@ -252,20 +253,19 @@ def bot_stats():
         res.headers.add("Access-Control-Allow-Origin", "*")
         return res, 200
 
-# নতুন ভিডিওগুলো সবসময় সবার উপরে রাখার জন্য লিস্ট আকারে রিটার্ন করা হলো
+
 @app.route('/api/get-videos', methods=['GET'])
 def get_videos():
     try:
         page = int(request.args.get('page', 1))
         req_lang = get_lang(request.args.get('lang', 'bn'))
         per_page = 20
-        
-        # MongoDB থেকে লেটেস্ট ভিডিওগুলো _id ডিসেন্ডিং অর্ডারে (-1) ফেচ করা হচ্ছে
+
         all_videos = list(videos_collection.find({}, {"_id": 0}).sort("_id", -1))
-        
+
         total_videos = len(all_videos)
         total_pages = (total_videos + per_page - 1) // per_page if total_videos > 0 else 1
-        
+
         start = (page - 1) * per_page
         end = start + per_page
         current_videos_list = []
@@ -287,6 +287,7 @@ def get_videos():
         res = jsonify({"videos": [], "current_page": 1, "total_pages": 1, "total_videos": 0})
         res.headers.add("Access-Control-Allow-Origin", "*")
         return res, 200
+
 
 @app.route('/api/set-user-lang', methods=['POST', 'OPTIONS'])
 def api_set_user_lang():
@@ -318,6 +319,7 @@ def api_set_user_lang():
         res.headers.add("Access-Control-Allow-Origin", "*")
         return res, 500
 
+
 @app.route('/api/save-video', methods=['POST', 'OPTIONS'])
 def save_video():
     if request.method == 'OPTIONS':
@@ -328,22 +330,23 @@ def save_video():
         return response
 
     try:
-        req_data = request.json or {}
-        video_id = str(req_data.get("id")).strip()
-        file_id = req_data.get("file_id")
-        caption = req_data.get("caption", "🔥 প্রিমিয়াম ভিডিও!")
-        ad_link = req_data.get("ad_link", "")
+        req_data = request.get_json(silent=True) or {}
+        video_id = str(req_data.get("id") or int(time.time() * 1000)).strip()
+        file_id = str(req_data.get("file_id") or req_data.get("video_file_id") or "").strip()
+        caption = str(req_data.get("caption") or "🔥 প্রিমিয়াম ভিডিও!").strip()
+        ad_link = str(req_data.get("ad_link") or "").strip()
         thumbs_list = _extract_thumbs_list(req_data)
         thumb_link = thumbs_list[0]
-        parts = req_data.get("parts", "2 Parts")
+        parts = str(req_data.get("parts") or "2 Parts").strip()
 
-        if not video_id or not file_id:
-            res = jsonify({"status": "error", "message": "Video ID and File ID are required!"})
+        if not file_id:
+            res = jsonify({"status": "error", "message": "Telegram Video File ID দিন!"})
             res.headers.add("Access-Control-Allow-Origin", "*")
             return res, 400
 
         video_doc = {
             "id": video_id,
+            "file_id": file_id,
             "video_file_id": file_id,
             "caption": caption,
             "ad_link": ad_link,
@@ -355,13 +358,18 @@ def save_video():
 
         videos_collection.update_one({"id": video_id}, {"$set": video_doc}, upsert=True)
 
-        res = jsonify({"status": "success", "message": "Video saved to MongoDB successfully!"})
+        res = jsonify({
+            "status": "success",
+            "id": video_id,
+            "message": "Video saved to MongoDB successfully!"
+        })
         res.headers.add("Access-Control-Allow-Origin", "*")
         return res, 200
     except Exception as e:
-        res = jsonify({"status": "error", "message": str(e)})
+        res = jsonify({"status": "error", "message": f"DB Save Error: {str(e)}"})
         res.headers.add("Access-Control-Allow-Origin", "*")
         return res, 500
+
 
 @app.route('/api/delete-video/<video_id>', methods=['DELETE', 'OPTIONS'])
 def delete_video(video_id):
@@ -378,7 +386,7 @@ def delete_video(video_id):
             res = jsonify({"status": "success", "message": "Video deleted successfully!"})
         else:
             res = jsonify({"status": "error", "message": "Video not found!"})
-        
+
         res.headers.add("Access-Control-Allow-Origin", "*")
         return res, 200
     except Exception as e:
@@ -386,7 +394,7 @@ def delete_video(video_id):
         res.headers.add("Access-Control-Allow-Origin", "*")
         return res, 500
 
-# নিরাপদ ফলব্যাক এবং ফাইল আইডি/লিংক হ্যান্ডলিং সহ ব্রডকাস্ট এপিআই
+
 @app.route('/api/broadcast', methods=['POST', 'OPTIONS'])
 def broadcast_api():
     if request.method == 'OPTIONS':
@@ -397,9 +405,9 @@ def broadcast_api():
         return response
 
     try:
-        req_data = request.json
+        req_data = request.get_json(silent=True) or {}
         broadcast_text = req_data.get("message")
-        photo_input = req_data.get("photo_url", "").strip()
+        photo_input = str(req_data.get("photo_url") or "").strip()
 
         if not broadcast_text:
             res = jsonify({"status": "error", "message": "Message is required!"})
@@ -416,17 +424,15 @@ def broadcast_api():
             try:
                 if photo_input:
                     try:
-                        # টেলিগ্রাম ফাইল আইডি অথবা ডিরেক্ট ইমেজ লিঙ্ক উভয়ভাবেই পাঠানোর চেষ্টা করবে
                         bot.send_photo(uid, photo=photo_input, caption=broadcast_text, reply_markup=markup)
-                    except Exception as photo_err:
-                        # ছবি পাঠাতে ফেইল করলে শুধু টেক্সট পাঠাবে যাতে ব্রডকাস্ট আটকে না যায়
+                    except Exception:
                         bot.send_message(uid, broadcast_text, reply_markup=markup)
                 else:
                     bot.send_message(uid, broadcast_text, reply_markup=markup)
-                
+
                 sent_count += 1
                 time.sleep(0.02)
-            except Exception as e:
+            except Exception:
                 pass
 
         res = jsonify({"status": "success", "sent": sent_count})
@@ -437,7 +443,7 @@ def broadcast_api():
         res.headers.add("Access-Control-Allow-Origin", "*")
         return res, 500
 
-# চ্যানেল বা গ্রুপে ১–৫টি ছবি, ক্যাপশন এবং Watch Now ও Share বাটনসহ পোস্ট পাঠানোর API
+
 @app.route('/api/post-to-channel', methods=['POST', 'OPTIONS'])
 def post_to_channel():
     if request.method == 'OPTIONS':
@@ -513,9 +519,31 @@ def post_to_channel():
         res.headers.add("Access-Control-Allow-Origin", "*")
         return res, 500
 
+
+@app.route('/api/get-image/<path:file_id>', methods=['GET'])
+def get_telegram_image(file_id):
+    try:
+        clean_fid = urllib.parse.unquote(str(file_id or "")).strip()
+        if clean_fid.startswith("http://") or clean_fid.startswith("https://"):
+            res = jsonify({"status": "success", "url": clean_fid})
+            res.headers.add("Access-Control-Allow-Origin", "*")
+            return res, 200
+
+        file_info = bot.get_file(clean_fid)
+        file_url = f"https://api.telegram.org/file/bot{BOT_TOKEN}/{file_info.file_path}"
+        res = jsonify({"status": "success", "url": file_url})
+        res.headers.add("Access-Control-Allow-Origin", "*")
+        return res, 200
+    except Exception as e:
+        res = jsonify({"status": "error", "message": str(e), "url": ""})
+        res.headers.add("Access-Control-Allow-Origin", "*")
+        return res, 200
+
+
 def run_web():
     port = int(os.environ.get("PORT", 10000))
     app.run(host="0.0.0.0", port=port)
+
 
 BOT_TOKEN = os.environ.get("BOT_TOKEN", "8787602161:AAHYC1CU5DAmwAa6Lv64VeZNhoUKdL_YLDY")
 bot = telebot.TeleBot(BOT_TOKEN, threaded=True, num_threads=16)
@@ -529,6 +557,8 @@ def deliver_video_to_user(chat_id, user_lang, vid_key):
     v_data = videos_collection.find_one({"id": vid_key})
     if not v_data:
         v_data = videos_collection.find_one({"video_file_id": vid_key})
+    if not v_data:
+        v_data = videos_collection.find_one({"file_id": vid_key})
 
     if not v_data:
         bot.send_message(chat_id, tr(lang, "not_found"))
@@ -666,7 +696,7 @@ def broadcast_message(message):
 
     broadcast_text = text_parts[1]
     unique_user_ids = users_collection.distinct("user_id")
-    
+
     sent_count = 0
     failed_count = 0
 
@@ -678,23 +708,24 @@ def broadcast_message(message):
             bot.send_message(uid, broadcast_text, reply_markup=markup)
             sent_count += 1
             time.sleep(0.02)
-        except Exception as e:
+        except Exception:
             failed_count += 1
 
     bot.reply_to(message, f"✅ ব্রডকাস্ট সম্পন্ন হয়েছে!\n\nসফলভাবে গেছে: {sent_count} জন\nব্যর্থ হয়েছে: {failed_count} জন")
+
 
 @bot.callback_query_handler(func=lambda call: call.data == "main_channel_info")
 def callback_main_channel(call):
     user_lang = get_user_lang(call.from_user.id) or DEFAULT_LANG
     bot.answer_callback_query(call.id, tr(user_lang, "channel_alert"), show_alert=True)
 
-# ভিডিও, ডকুমেন্ট এবং ছবির File ID সংগ্রহ করার আপডেট হ্যান্ডলার
+
 @bot.message_handler(content_types=['video', 'document', 'photo'])
 def get_file_id(message):
     try:
         file_id = None
         file_type_name = "ফাইল"
-        
+
         if message.video:
             file_id = message.video.file_id
             file_type_name = "ভিডিওর"
@@ -704,28 +735,14 @@ def get_file_id(message):
         elif message.photo:
             file_id = message.photo[-1].file_id
             file_type_name = "ছবির (Thumbnail)"
-        
+
         if file_id:
             bot.reply_to(message, f"✅ এই {file_type_name} File ID হলো:\n\n`{file_id}`", parse_mode="Markdown")
         else:
             bot.reply_to(message, "⚠️ ফাইল আইডি সংগ্রহ করা যায়নি। দয়া করে সরাসরি সেন্ড করুন!")
     except Exception as e:
         bot.reply_to(message, f"⚠️ ফাইল আইডি পেতে সমস্যা হয়েছে: {str(e)}")
-@app.route('/api/get-image/<file_id>', methods=['GET'])
-def get_telegram_image(file_id):
-    try:
-        # টেলিগ্রাম থেকে ফাইল ইনফো সংগ্রহ করা
-        file_info = bot.get_file(file_id)
-        # টেলিগ্রাম সার্ভার থেকে ফাইলটির ডিরেক্ট ডাউনলোড লিঙ্ক তৈরি করা
-        file_url = f"https://api.telegram.org/file/bot{BOT_TOKEN}/{file_info.file_path}"
-        
-        res = jsonify({"status": "success", "url": file_url})
-        res.headers.add("Access-Control-Allow-Origin", "*")
-        return res, 200
-    except Exception as e:
-        res = jsonify({"status": "error", "message": str(e)})
-        res.headers.add("Access-Control-Allow-Origin", "*")
-        return res, 500
+
 
 def run_bot():
     print("Bot is running with MongoDB...")
@@ -736,8 +753,9 @@ def run_bot():
             print(f"Polling error: {e}")
             time.sleep(2)
 
+
 if __name__ == "__main__":
     web_thread = threading.Thread(target=run_web, daemon=True)
     web_thread.start()
-    
+
     run_bot()

@@ -8,7 +8,11 @@ from flask import Flask, request, jsonify
 from flask_cors import CORS
 from pymongo import MongoClient
 from datetime import datetime, timedelta
-from deep_translator import GoogleTranslator
+
+try:
+    from deep_translator import GoogleTranslator
+except Exception:
+    GoogleTranslator = None
 
 app = Flask(__name__)
 CORS(app)
@@ -141,10 +145,15 @@ def set_user_lang(user_id, lang_code):
 def get_localized_video_caption(video_doc, lang_code):
     lang = get_lang(lang_code)
     raw_caption = (video_doc or {}).get("caption") or tr(lang, "default_caption")
+    if lang == "bn":
+        return raw_caption
 
     cached_map = (video_doc or {}).get("translated_captions") or {}
     if lang in cached_map and cached_map[lang]:
         return cached_map[lang]
+
+    if GoogleTranslator is None:
+        return raw_caption
 
     try:
         translated = GoogleTranslator(source="auto", target=lang).translate(raw_caption)
@@ -212,6 +221,7 @@ def bot_stats():
 def get_videos():
     try:
         page = int(request.args.get('page', 1))
+        req_lang = get_lang(request.args.get('lang', 'bn'))
         per_page = 20
         
         # MongoDB থেকে লেটেস্ট ভিডিওগুলো _id ডিসেন্ডিং অর্ডারে (-1) ফেচ করা হচ্ছে
@@ -222,13 +232,18 @@ def get_videos():
         
         start = (page - 1) * per_page
         end = start + per_page
-        current_videos_list = all_videos[start:end]
+        current_videos_list = []
+        for v in all_videos[start:end]:
+            v_copy = dict(v)
+            v_copy["caption"] = get_localized_video_caption(v_copy, req_lang)
+            current_videos_list.append(v_copy)
 
         res = jsonify({
             "videos": current_videos_list,
             "current_page": page,
             "total_pages": total_pages,
-            "total_videos": total_videos
+            "total_videos": total_videos,
+            "lang": req_lang
         })
         res.headers.add("Access-Control-Allow-Origin", "*")
         return res, 200

@@ -18,7 +18,7 @@ app = Flask(__name__)
 CORS(app)
 
 MONGO_URI = os.environ.get("MONGO_URI", "your_mongodb_connection_string_here")
-client = MongoClient(MONGO_URI)
+client = MongoClient(MONGO_URI, serverSelectionTimeoutMS=5000, connectTimeoutMS=5000)
 db = client["my_video_bot_db"]
 videos_collection = db["videos"]
 users_collection = db["users"]
@@ -110,6 +110,8 @@ UI_TEXT = {
     },
 }
 
+_CAPTION_MEM_CACHE = {}
+
 
 def get_lang(lang_code):
     if lang_code in SUPPORTED_LANGS:
@@ -152,6 +154,10 @@ def get_localized_video_caption(video_doc, lang_code):
     if lang in cached_map and cached_map[lang]:
         return cached_map[lang]
 
+    mem_key = f"{lang}:{raw_caption}"
+    if mem_key in _CAPTION_MEM_CACHE:
+        return _CAPTION_MEM_CACHE[mem_key]
+
     if GoogleTranslator is None:
         return raw_caption
 
@@ -159,17 +165,47 @@ def get_localized_video_caption(video_doc, lang_code):
         translated = GoogleTranslator(source="auto", target=lang).translate(raw_caption)
         if translated and translated.strip():
             final_caption = translated.strip()
+            _CAPTION_MEM_CACHE[mem_key] = final_caption
             vid_key = (video_doc or {}).get("id")
             if vid_key:
-                videos_collection.update_one(
-                    {"id": vid_key},
-                    {"$set": {f"translated_captions.{lang}": final_caption}},
-                )
+                threading.Thread(
+                    target=lambda: videos_collection.update_one(
+                        {"id": vid_key},
+                        {"$set": {f"translated_captions.{lang}": final_caption}},
+                    ),
+                    daemon=True,
+                ).start()
             return final_caption
     except Exception as e:
         print(f"Caption translation error ({lang}): {e}")
 
     return raw_caption
+
+
+def _extract_thumbs_list(req_data, video_doc=None):
+    raw_list = (req_data or {}).get("thumbs")
+    if isinstance(raw_list, list) and len(raw_list) > 0:
+        cleaned = [str(x).strip() for x in raw_list if str(x).strip()]
+        if cleaned:
+            return cleaned[:5]
+
+    doc_list = (video_doc or {}).get("thumbs")
+    if isinstance(doc_list, list) and len(doc_list) > 0:
+        cleaned_doc = [str(x).strip() for x in doc_list if str(x).strip()]
+        if cleaned_doc:
+            return cleaned_doc[:5]
+
+    raw_single = (
+        (req_data or {}).get("thumb_link")
+        or (req_data or {}).get("thumbnail")
+        or (video_doc or {}).get("thumb_link")
+        or (video_doc or {}).get("thumbnail")
+        or ""
+    )
+    parts = [p.strip() for p in str(raw_single).replace("\n", ",").split(",") if p.strip()]
+    if parts:
+        return parts[:5]
+    return ["https://files.catbox.moe/ltjvrt.png"]
 
 
 def build_language_keyboard():
@@ -292,12 +328,13 @@ def save_video():
         return response
 
     try:
-        req_data = request.json
+        req_data = request.json or {}
         video_id = str(req_data.get("id")).strip()
         file_id = req_data.get("file_id")
         caption = req_data.get("caption", "🔥 প্রিমিয়াম ভিডিও!")
         ad_link = req_data.get("ad_link", "")
-        thumb_link = req_data.get("thumb_link", "")
+        thumbs_list = _extract_thumbs_list(req_data)
+        thumb_link = thumbs_list[0]
         parts = req_data.get("parts", "2 Parts")
 
         if not video_id or not file_id:
@@ -311,6 +348,7 @@ def save_video():
             "caption": caption,
             "ad_link": ad_link,
             "thumb_link": thumb_link,
+            "thumbs": thumbs_list,
             "parts": parts,
             "created_at": datetime.utcnow()
         }
@@ -387,7 +425,7 @@ def broadcast_api():
                     bot.send_message(uid, broadcast_text, reply_markup=markup)
                 
                 sent_count += 1
-                time.sleep(0.05)
+                time.sleep(0.02)
             except Exception as e:
                 pass
 
@@ -399,7 +437,7 @@ def broadcast_api():
         res.headers.add("Access-Control-Allow-Origin", "*")
         return res, 500
 
-# চ্যানেলে ছবি, ক্যাপশন এবং Watch Now ও Share বাটনসহ পোস্ট পাঠানোর API
+# চ্যানেল বা গ্রুপে ১–৫টি ছবি, ক্যাপশন এবং Watch Now ও Share বাটনসহ পোস্ট পাঠানোর API
 @app.route('/api/post-to-channel', methods=['POST', 'OPTIONS'])
 def post_to_channel():
     if request.method == 'OPTIONS':
@@ -412,24 +450,26 @@ def post_to_channel():
     try:
         req_data = request.get_json(silent=True) or {}
         video_id = str(req_data.get("video_id") or req_data.get("id") or "").strip()
-        channel_id = str(req_data.get("channel_id") or os.environ.get("CHANNEL_ID") or "").strip()
+        target_chat = str(req_data.get("channel_id") or req_data.get("chat_id") or os.environ.get("CHANNEL_ID") or "").strip()
         custom_caption = str(req_data.get("caption") or "").strip()
         custom_photo = str(req_data.get("photo_url") or "").strip()
+
+        if target_chat and not target_chat.startswith("@") and not target_chat.lstrip("-").isdigit():
+            target_chat = "@" + target_chat
 
         if not video_id:
             res = jsonify({"status": "error", "message": "Video ID is required!"})
             res.headers.add("Access-Control-Allow-Origin", "*")
             return res, 400
 
-        if not channel_id:
-            res = jsonify({"status": "error", "message": "Channel ID or @username is required!"})
+        if not target_chat:
+            res = jsonify({"status": "error", "message": "Channel or Group @username / ID is required!"})
             res.headers.add("Access-Control-Allow-Origin", "*")
             return res, 400
 
         video_doc = videos_collection.find_one({"id": video_id}) or {}
         caption = custom_caption or video_doc.get("caption") or "🔥 প্রিমিয়াম ভিডিও!"
-        thumb_input = custom_photo or video_doc.get("thumb_link") or video_doc.get("thumbnail") or "https://files.catbox.moe/ltjvrt.png"
-        photo_to_send = str(thumb_input).strip()
+        thumbs_list = [custom_photo] if custom_photo else _extract_thumbs_list(req_data, video_doc)
 
         bot_username = "my_video8_bot"
         deep_link = f"https://t.me/{bot_username}?startapp={video_id}"
@@ -446,16 +486,24 @@ def post_to_channel():
             types.InlineKeyboardButton("📤 Share", url=share_url)
         )
 
-        bot.send_photo(
-            channel_id,
-            photo=photo_to_send,
-            caption=caption,
-            reply_markup=markup
-        )
+        if len(thumbs_list) > 1:
+            media_group = [
+                types.InputMediaPhoto(media=p, caption=caption if idx == 0 else "")
+                for idx, p in enumerate(thumbs_list[:5])
+            ]
+            bot.send_media_group(target_chat, media_group)
+            bot.send_message(target_chat, f"👇 {caption}", reply_markup=markup)
+        else:
+            bot.send_photo(
+                target_chat,
+                photo=thumbs_list[0],
+                caption=caption,
+                reply_markup=markup
+            )
 
         res = jsonify({
             "status": "success",
-            "message": "চ্যানেলে বাটনসহ পোস্ট পাঠানো হয়েছে!",
+            "message": "চ্যানেল/গ্রুপে পোস্ট পাঠানো হয়েছে!",
             "deep_link": deep_link
         })
         res.headers.add("Access-Control-Allow-Origin", "*")
@@ -470,7 +518,7 @@ def run_web():
     app.run(host="0.0.0.0", port=port)
 
 BOT_TOKEN = os.environ.get("BOT_TOKEN", "8787602161:AAHYC1CU5DAmwAa6Lv64VeZNhoUKdL_YLDY")
-bot = telebot.TeleBot(BOT_TOKEN)
+bot = telebot.TeleBot(BOT_TOKEN, threaded=True, num_threads=16)
 
 ADMIN_TELEGRAM_IDS = [8326665891, 8518594452]
 WEB_APP_URL = "https://sobujvai770.github.io/My-_ideo_bot-/"
@@ -503,8 +551,7 @@ def deliver_video_to_user(chat_id, user_lang, vid_key):
         )
 
         def delete_later(target_chat_id, msg_id):
-            for _ in range(90):
-                time.sleep(10)
+            time.sleep(900)
             try:
                 bot.delete_message(target_chat_id, msg_id)
             except Exception as err:
@@ -518,18 +565,19 @@ def deliver_video_to_user(chat_id, user_lang, vid_key):
 @bot.message_handler(commands=['start'])
 def send_welcome(message):
     user_id = message.from_user.id
-
-    users_collection.update_one(
-        {"user_id": user_id},
-        {"$set": {"last_active": datetime.utcnow()}},
-        upsert=True
-    )
-
     command_args = message.text.split()
     vid_key = str(command_args[1]).strip() if len(command_args) > 1 else None
     saved_lang = get_user_lang(user_id)
 
-    # নতুন ইউজার বা এখনো ভাষা সিলেক্ট না করা ইউজার হলে আগে ৪টি ভাষার বাটন দেখাবে
+    threading.Thread(
+        target=lambda: users_collection.update_one(
+            {"user_id": user_id},
+            {"$set": {"last_active": datetime.utcnow()}},
+            upsert=True,
+        ),
+        daemon=True,
+    ).start()
+
     if not saved_lang:
         prompt_text = tr(DEFAULT_LANG, "choose_lang")
         if vid_key:
@@ -555,13 +603,13 @@ def send_welcome(message):
 @bot.callback_query_handler(func=lambda call: call.data == "change_lang_menu")
 def callback_change_lang_menu(call):
     current_lang = get_user_lang(call.from_user.id) or DEFAULT_LANG
+    bot.answer_callback_query(call.id)
     bot.edit_message_text(
         tr(current_lang, "choose_lang"),
         chat_id=call.message.chat.id,
         message_id=call.message.message_id,
         reply_markup=build_language_keyboard()
     )
-    bot.answer_callback_query(call.id)
 
 
 @bot.callback_query_handler(func=lambda call: call.data.startswith("set_lang:"))
@@ -629,7 +677,7 @@ def broadcast_message(message):
         try:
             bot.send_message(uid, broadcast_text, reply_markup=markup)
             sent_count += 1
-            time.sleep(0.05)
+            time.sleep(0.02)
         except Exception as e:
             failed_count += 1
 
@@ -683,13 +731,13 @@ def run_bot():
     print("Bot is running with MongoDB...")
     while True:
         try:
-            bot.infinity_polling(skip_pending=True, timeout=60, long_polling_timeout=30)
+            bot.infinity_polling(skip_pending=True, timeout=30, long_polling_timeout=20)
         except Exception as e:
             print(f"Polling error: {e}")
-            time.sleep(5)
+            time.sleep(2)
 
 if __name__ == "__main__":
-    web_thread = threading.Thread(target=run_web)
+    web_thread = threading.Thread(target=run_web, daemon=True)
     web_thread.start()
     
     run_bot()

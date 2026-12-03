@@ -1,3 +1,4 @@
+
 <!DOCTYPE html>
 <html lang="bn">
 <head>
@@ -145,8 +146,8 @@
 
                 <h3 class="font-bold text-sm text-emerald-400 mb-2">🛠️ নতুন ভিডিও আপলোড করুন</h3>
                 <div>
-                    <label class="text-[11px] text-slate-400">থাম্বনেইল ছবির লিঙ্ক অথবা Telegram File ID:</label>
-                    <input type="text" id="inp-thumb" placeholder="https:// অথবা File ID" class="w-full bg-slate-900 border border-slate-700 rounded-lg p-2 text-xs text-white mt-1">
+                    <label class="text-[11px] text-slate-400">থাম্বনেইল ছবি (১ থেকে ৫টি — কমা বা নতুন লাইনে লিঙ্ক/File ID দিন):</label>
+                    <textarea id="inp-thumb" rows="2" placeholder="১ থেকে ৫টি লিঙ্ক বা File ID কমা (,) বা নতুন লাইনে দিন..." class="w-full bg-slate-900 border border-slate-700 rounded-lg p-2 text-xs text-white mt-1"></textarea>
                 </div>
                 <div>
                     <label class="text-[11px] text-slate-400">ভিডিওর ক্যাপশন:</label>
@@ -169,8 +170,8 @@
                 <hr class="border-slate-700 my-3">
                 
                 <div class="bg-slate-900 p-3 rounded-xl border border-slate-700 space-y-2">
-                    <h3 class="font-bold text-xs text-cyan-400">📣 চ্যানেলে পোস্ট সেটিংস</h3>
-                    <input type="text" id="target-channel-id" placeholder="@akervitorsobv অথবা -1001234567890" class="w-full bg-slate-800 border border-slate-700 rounded-lg p-2 text-xs text-white focus:outline-none focus:border-cyan-400">
+                    <h3 class="font-bold text-xs text-cyan-400">📣 চ্যানেল / গ্রুপ পোস্ট সেটিংস</h3>
+                    <input type="text" id="target-channel-id" placeholder="@channel_or_group_username অথবা -1001234567890" class="w-full bg-slate-800 border border-slate-700 rounded-lg p-2 text-xs text-white focus:outline-none focus:border-cyan-400">
                     <p id="channel-post-status" class="text-[11px] text-slate-400"></p>
                 </div>
 
@@ -353,6 +354,19 @@
 
         let captionTranslationCache = JSON.parse(localStorage.getItem('my_bot_caption_cache') || '{}');
         const imageUrlCache = {};
+
+        function parseThumbList(video) {
+            let list = [];
+            if (Array.isArray(video.thumbs) && video.thumbs.length > 0) {
+                list = video.thumbs.map(t => String(t || "").trim()).filter(Boolean);
+            } else {
+                const raw = String(video.thumb_link || video.thumbnail || "").trim();
+                if (raw) {
+                    list = raw.split(/[\n,]+/).map(t => t.trim()).filter(Boolean);
+                }
+            }
+            return list.slice(0, 5);
+        }
 
         function getSavedLanguage() {
             const urlParams = new URLSearchParams(window.location.search);
@@ -544,28 +558,55 @@
             return startParam || null;
         }
 
-        async function resolveImageSrc(video) {
-            let imgSrc = "https://files.catbox.moe/ltjvrt.png";
-            let thumbInput = (video.thumb_link || video.thumbnail || "").trim();
-
-            if (!thumbInput) return imgSrc;
-            if (thumbInput.startsWith("http")) return thumbInput;
-            if (imageUrlCache[thumbInput]) return imageUrlCache[thumbInput];
+        async function resolveSingleThumb(thumbInput) {
+            const fallbackImg = "https://files.catbox.moe/ltjvrt.png";
+            const cleanInput = String(thumbInput || "").trim();
+            if (!cleanInput) return fallbackImg;
+            if (cleanInput.startsWith("http")) return cleanInput;
+            if (imageUrlCache[cleanInput]) return imageUrlCache[cleanInput];
 
             try {
                 const controller = new AbortController();
                 const timeoutId = setTimeout(() => controller.abort(), 3000);
-                let imgRes = await fetch(`${API_BASE}/api/get-image/${thumbInput}`, { signal: controller.signal });
+                let imgRes = await fetch(`${API_BASE}/api/get-image/${encodeURIComponent(cleanInput)}`, { signal: controller.signal });
                 clearTimeout(timeoutId);
                 let imgData = await imgRes.json();
                 if (imgData.status === "success" && imgData.url) {
-                    imageUrlCache[thumbInput] = imgData.url;
+                    imageUrlCache[cleanInput] = imgData.url;
                     return imgData.url;
                 }
             } catch (err) {
                 console.error("Image fetch error:", err);
             }
-            return imgSrc;
+            return fallbackImg;
+        }
+
+        async function resolveImageSrc(video) {
+            const thumbs = parseThumbList(video);
+            if (thumbs.length === 0) return "https://files.catbox.moe/ltjvrt.png";
+            return await resolveSingleThumb(thumbs[0]);
+        }
+
+        async function resolveAllThumbs(video) {
+            const thumbs = parseThumbList(video);
+            if (thumbs.length === 0) return ["https://files.catbox.moe/ltjvrt.png"];
+            return await Promise.all(thumbs.map(t => resolveSingleThumb(t)));
+        }
+
+        function buildThumbGalleryHtml(imgList) {
+            const fallbackImg = "https://files.catbox.moe/ltjvrt.png";
+            if (!imgList || imgList.length <= 1) {
+                const singleSrc = (imgList && imgList[0]) || fallbackImg;
+                return `<img src="${singleSrc}" loading="lazy" class="w-full h-full object-cover" onerror="this.onerror=null; this.src='${fallbackImg}';">`;
+            }
+            const gridCols = imgList.length === 2 ? "grid-cols-2" : "grid-cols-2";
+            const itemsHtml = imgList.slice(0, 4).map(src => `
+                <img src="${src}" loading="lazy" class="w-full h-full object-cover border border-slate-900/50" onerror="this.onerror=null; this.src='${fallbackImg}';">
+            `).join("");
+            const extraBadge = imgList.length > 4
+                ? `<div class="absolute bottom-2 right-2 bg-black/80 text-white text-[10px] font-bold px-2 py-0.5 rounded z-10">+${imgList.length - 4}</div>`
+                : "";
+            return `<div class="grid ${gridCols} w-full h-full gap-0.5">${itemsHtml}</div>${extraBadge}`;
         }
 
         async function openSharedPostById(targetId) {
@@ -597,16 +638,16 @@
                 }
                 let totalViews = videoViews[matchedVideo.id];
                 let formattedViews = totalViews > 1000 ? (totalViews / 1000).toFixed(1) + 'k' : totalViews;
-                let imgSrc = await resolveImageSrc(matchedVideo);
+                let allImgs = await resolveAllThumbs(matchedVideo);
 
                 document.getElementById('shared-post-content').innerHTML = `
                     <div class="pt-1">
                         <div class="relative rounded-xl overflow-hidden bg-slate-800 h-52 mb-3">
-                            <div class="absolute top-2 left-2 bg-black/75 text-yellow-400 px-2 py-0.5 rounded text-[10px] font-bold">
+                            <div class="absolute top-2 left-2 bg-black/75 text-yellow-400 px-2 py-0.5 rounded text-[10px] font-bold z-10">
                                 ${matchedVideo.parts || '2 Parts'}
                             </div>
-                            <img src="${imgSrc}" class="w-full h-full object-cover" onerror="this.onerror=null; this.src='https://files.catbox.moe/ltjvrt.png';">
-                            <div class="absolute bottom-2 left-2 bg-black/75 px-2 py-0.5 rounded-md text-[11px] flex items-center space-x-1 text-slate-200">
+                            ${buildThumbGalleryHtml(allImgs)}
+                            <div class="absolute bottom-2 left-2 bg-black/75 px-2 py-0.5 rounded-md text-[11px] flex items-center space-x-1 text-slate-200 z-10">
                                 <span>👁️</span>
                                 <span>${formattedViews}</span>
                             </div>
@@ -761,11 +802,11 @@
                 if (videoViews[video.id] === undefined) {
                     videoViews[video.id] = Math.floor(Math.random() * 200) + 300;
                 }
-                const imgSrc = await resolveImageSrc(video);
-                return { video, imgSrc };
+                const imgList = await resolveAllThumbs(video);
+                return { video, imgList };
             }));
 
-            resolvedList.forEach(({ video, imgSrc }) => {
+            resolvedList.forEach(({ video, imgList }) => {
                 let totalViews = videoViews[video.id];
                 let formattedViews = totalViews > 1000 ? (totalViews / 1000).toFixed(1) + 'k' : totalViews;
                 let safeCaption = encodeURIComponent(video.caption || "");
@@ -778,8 +819,8 @@
                             <div class="absolute top-2 right-2 bg-black/70 text-yellow-400 px-2 py-0.5 rounded text-[10px] font-bold z-10">
                                 ${video.parts || '2 Parts'}
                             </div>
-                            <img src="${imgSrc}" loading="lazy" class="w-full h-full object-cover" onerror="this.onerror=null; this.src='https://files.catbox.moe/ltjvrt.png';">
-                            <div class="absolute bottom-2 left-2 bg-black/70 px-2 py-0.5 rounded-md text-[11px] flex items-center space-x-1 text-slate-200">
+                            ${buildThumbGalleryHtml(imgList)}
+                            <div class="absolute bottom-2 left-2 bg-black/70 px-2 py-0.5 rounded-md text-[11px] flex items-center space-x-1 text-slate-200 z-10">
                                 <span>👁️</span>
                                 <span>${formattedViews}</span>
                             </div>
@@ -831,7 +872,6 @@
             }
 
             if (ADMIN_TELEGRAM_IDS.length > 0 && currentUserId && !ADMIN_TELEGRAM_IDS.includes(currentUserId)) {
-                alert("আপনার অ্যাডমিন এক্সেস নেই!");
                 return; 
             }
 
@@ -869,7 +909,7 @@
             const statusEl = document.getElementById('channel-post-status');
 
             if (!channelId) {
-                alert("দয়া করে চ্যানেলের @username অথবা ID দিন!");
+                alert("দয়া করে চ্যানেল বা গ্রুপের @username অথবা ID দিন!");
                 return;
             }
 
@@ -879,7 +919,7 @@
                 btnElement.innerText = "Posting...";
             }
             if (statusEl) {
-                statusEl.innerText = `${channelId} চ্যানেলে পোস্ট পাঠানো হচ্ছে...`;
+                statusEl.innerText = `${channelId}-এ পোস্ট পাঠানো হচ্ছে...`;
                 statusEl.className = "text-[11px] text-yellow-400";
             }
 
@@ -896,10 +936,10 @@
 
                 if (response.ok && resJson.status === "success") {
                     if (statusEl) {
-                        statusEl.innerText = `✅ ${channelId} চ্যানেলে বাটনসহ পোস্ট সফল হয়েছে!`;
+                        statusEl.innerText = `✅ ${channelId}-এ পোস্ট সফল হয়েছে!`;
                         statusEl.className = "text-[11px] text-emerald-400";
                     }
-                    alert(`✅ ${channelId} চ্যানেলে বাটনসহ পোস্ট পাঠানো হয়েছে!`);
+                    alert(`✅ ${channelId}-এ পোস্ট পাঠানো হয়েছে!`);
                 } else {
                     const errMsg = resJson.message || "পোস্ট পাঠানো যায়নি!";
                     if (statusEl) {
@@ -961,26 +1001,29 @@
         }
 
         async function addNewVideo() {
-            let thumb = document.getElementById('inp-thumb').value.trim();
+            let thumbRaw = document.getElementById('inp-thumb').value.trim();
+            let thumbList = thumbRaw.split(/[\n,]+/).map(t => t.trim()).filter(Boolean).slice(0, 5);
             let caption = document.getElementById('inp-caption').value.trim();
             let fileId = document.getElementById('inp-videourl').value.trim();
             let adUrl = document.getElementById('inp-adurl').value.trim();
             let parts = document.getElementById('inp-parts').value.trim();
             let videoId = Date.now().toString();
 
-            if(!thumb || !fileId || !adUrl) {
-                alert("দয়া করে থাম্বনেইল লিংক বা ফাইল আইডি, টেলিগ্রাম ফাইল আইডি এবং অ্যাডস্টেরা লিংক পূরণ করুন!");
+            if(thumbList.length === 0 || !fileId || !adUrl) {
+                alert("দয়া করে অন্তত ১টি থাম্বনেইল লিংক বা ফাইল আইডি, টেলিগ্রাম ফাইল আইডি এবং অ্যাডস্টেরা লিংক পূরণ করুন!");
                 return;
             }
 
+            let primaryThumb = thumbList[0];
             let newVideo = {
                 id: videoId,
                 parts: parts || "2 Parts",
-                thumbnail: thumb,
+                thumbnail: primaryThumb,
+                thumbs: thumbList,
                 caption: caption || "নিউ ভাইরাল ভিডিও 💋",
                 file_id: fileId,
                 ad_link: adUrl,
-                thumb_link: thumb
+                thumb_link: primaryThumb
             };
 
             try {
@@ -1014,17 +1057,15 @@
                 return;
             }
             videosData.forEach(video => {
-                let listImg = video.thumb_link || video.thumbnail || "";
-                if (listImg && !listImg.startsWith("http")) {
-                    listImg = "https://files.catbox.moe/ltjvrt.png";
-                }
+                const thumbs = parseThumbList(video);
+                let listImg = (thumbs[0] && thumbs[0].startsWith("http")) ? thumbs[0] : "https://files.catbox.moe/ltjvrt.png";
 
                 const item = document.createElement('div');
                 item.className = "flex items-center justify-between bg-slate-900 p-2 rounded-lg border border-slate-800 gap-2";
                 item.innerHTML = `
                     <div class="flex items-center space-x-2 overflow-hidden flex-1">
                         <img src="${listImg}" class="w-8 h-8 rounded object-cover shrink-0">
-                        <p class="text-[11px] text-slate-300 truncate">${video._originalCaption || video.caption}</p>
+                        <p class="text-[11px] text-slate-300 truncate">${video._originalCaption || video.caption} (${thumbs.length || 1} img)</p>
                     </div>
                     <div class="flex items-center space-x-1 shrink-0">
                         <button type="button" onclick="postVideoToChannel('${video.id}', this)" class="bg-cyan-600 hover:bg-cyan-700 text-white px-2 py-1 rounded text-[10px] transition">Post to Channel</button>

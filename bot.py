@@ -371,17 +371,21 @@ def save_video():
         return res, 500
 
 
-@app.route('/api/delete-video/<video_id>', methods=['DELETE', 'OPTIONS'])
+@app.route('/api/delete-video/<path:video_id>', methods=['DELETE', 'OPTIONS'])
 def delete_video(video_id):
     if request.method == 'OPTIONS':
         response = jsonify({'status': 'OK'})
         response.headers.add("Access-Control-Allow-Origin", "*")
         response.headers.add("Access-Control-Allow-Headers", "Content-Type")
-        response.headers.add("Access-Control-Allow-Methods", "DELETE")
+        response.headers.add("Access-Control-Allow-Methods", "DELETE, OPTIONS")
         return response
 
     try:
-        result = videos_collection.delete_one({"id": video_id})
+        clean_id = urllib.parse.unquote(str(video_id or "")).strip()
+        result = videos_collection.delete_one({"id": clean_id})
+        if result.deleted_count == 0 and clean_id.isdigit():
+            result = videos_collection.delete_one({"id": int(clean_id)})
+
         if result.deleted_count > 0:
             res = jsonify({"status": "success", "message": "Video deleted successfully!"})
         else:
@@ -535,7 +539,7 @@ def get_telegram_image(file_id):
         res.headers.add("Access-Control-Allow-Origin", "*")
         return res, 200
     except Exception as e:
-        res = jsonify({"status": "error", "message": str(e), "url": ""})
+        res = jsonify({"status": "error", "message": str(e), "url": "https://files.catbox.moe/ltjvrt.png"})
         res.headers.add("Access-Control-Allow-Origin", "*")
         return res, 200
 

@@ -141,8 +141,8 @@
 
                 <h3 class="font-bold text-sm text-emerald-400 mb-2">🛠️ নতুন ভিডিও আপলোড করুন</h3>
                 <div>
-                    <label class="text-[11px] text-slate-400">থাম্বনেইল ছবি (১ থেকে ৫টি — কমা বা নতুন লাইনে লিঙ্ক/File ID দিন):</label>
-                    <textarea id="inp-thumb" rows="2" placeholder="১ থেকে ৫টি লিঙ্ক বা File ID কমা (,) বা নতুন লাইনে দিন..." class="w-full bg-slate-900 border border-slate-700 rounded-lg p-2 text-xs text-white mt-1"></textarea>
+                    <label class="text-[11px] text-slate-400">থাম্বনেইল ছবির লিংক বা File ID (১–৫টি, কমা বা নতুন লাইনে দিতে পারেন):</label>
+                    <textarea id="inp-thumb" rows="2" placeholder="https://... অথবা Telegram Photo File ID" class="w-full bg-slate-900 border border-slate-700 rounded-lg p-2 text-xs text-white mt-1"></textarea>
                 </div>
                 <div>
                     <label class="text-[11px] text-slate-400">ভিডিওর ক্যাপশন:</label>
@@ -226,6 +226,7 @@
         const BOT_USERNAME = "my_video8_bot";
         const API_BASE = "https://my-ideo-bot.onrender.com";
         const ADMIN_TELEGRAM_IDS = [8326665891, 8518594452];
+        const DEFAULT_THUMB_URL = "https://files.catbox.moe/ltjvrt.png";
 
         const SUPPORTED_LANGS = ["bn", "en", "ru", "ko"];
         const UI_TRANSLATIONS = {
@@ -565,7 +566,7 @@
 
         async function resolveSingleThumb(thumbInput) {
             const cleanInput = String(thumbInput || "").trim();
-            if (!cleanInput) return "";
+            if (!cleanInput) return DEFAULT_THUMB_URL;
             if (cleanInput.startsWith("http://") || cleanInput.startsWith("https://")) {
                 return cleanInput;
             }
@@ -573,7 +574,7 @@
 
             try {
                 const controller = new AbortController();
-                const timeoutId = setTimeout(() => controller.abort(), 4000);
+                const timeoutId = setTimeout(() => controller.abort(), 5000);
                 let imgRes = await fetch(`${API_BASE}/api/get-image/${encodeURIComponent(cleanInput)}`, {
                     cache: 'no-store',
                     signal: controller.signal
@@ -587,29 +588,26 @@
             } catch (err) {
                 console.error("Image fetch error:", err);
             }
-            return "";
+            return DEFAULT_THUMB_URL;
         }
 
         async function resolveAllThumbs(video) {
             const thumbs = parseThumbList(video);
-            if (thumbs.length === 0) return [];
-            const resolved = await Promise.all(thumbs.map(async (t) => {
-                const url = await resolveSingleThumb(t);
-                return url || (t.startsWith("http") ? t : "");
-            }));
+            if (thumbs.length === 0) return [DEFAULT_THUMB_URL];
+            const resolved = await Promise.all(thumbs.map(t => resolveSingleThumb(t)));
             return resolved.filter(Boolean);
         }
 
         function buildThumbGalleryHtml(imgList) {
             const validList = (imgList || []).filter(Boolean).slice(0, 5);
             if (validList.length === 0) {
-                return `<div class="w-full h-full bg-slate-900/80 flex items-center justify-center text-[11px] text-slate-500">📷</div>`;
+                return `<img src="${DEFAULT_THUMB_URL}" loading="eager" decoding="async" class="w-full h-full object-cover">`;
             }
             if (validList.length === 1) {
-                return `<img src="${validList[0]}" loading="eager" decoding="async" class="w-full h-full object-cover" onerror="this.style.display='none'">`;
+                return `<img src="${validList[0]}" loading="eager" decoding="async" class="w-full h-full object-cover" onerror="this.src='${DEFAULT_THUMB_URL}'">`;
             }
             const itemsHtml = validList.slice(0, 4).map(src => `
-                <img src="${src}" loading="eager" decoding="async" class="w-full h-full object-cover border border-slate-900/50" onerror="this.style.display='none'">
+                <img src="${src}" loading="eager" decoding="async" class="w-full h-full object-cover border border-slate-900/50" onerror="this.src='${DEFAULT_THUMB_URL}'">
             `).join("");
             const extraBadge = validList.length > 4
                 ? `<div class="absolute bottom-2 right-2 bg-black/80 text-white text-[10px] font-bold px-2 py-0.5 rounded z-10">+${validList.length - 4}</div>`
@@ -1031,7 +1029,7 @@
                 return;
             }
 
-            let finalThumbs = thumbList.length > 0 ? thumbList : ["https://files.catbox.moe/ltjvrt.png"];
+            let finalThumbs = thumbList.length > 0 ? thumbList : [DEFAULT_THUMB_URL];
             let primaryThumb = finalThumbs[0];
 
             let newVideo = {
@@ -1060,6 +1058,7 @@
                     document.getElementById('inp-caption').value = '';
                     document.getElementById('inp-videourl').value = '';
                     document.getElementById('inp-adurl').value = '';
+                    localStorage.removeItem('my_bot_cached_videos');
                     await fetchVideosFromBackend(1);
                     await fetchBotStats();
                 } else {
@@ -1079,13 +1078,15 @@
             }
             videosData.forEach(video => {
                 const thumbs = parseThumbList(video);
-                let listImg = (thumbs[0] && (thumbs[0].startsWith("http://") || thumbs[0].startsWith("https://"))) ? thumbs[0] : "";
+                let listImg = (thumbs[0] && (thumbs[0].startsWith("http://") || thumbs[0].startsWith("https://")))
+                    ? thumbs[0]
+                    : (imageUrlCache[thumbs[0]] || DEFAULT_THUMB_URL);
 
                 const item = document.createElement('div');
                 item.className = "flex items-center justify-between bg-slate-900 p-2 rounded-lg border border-slate-800 gap-2";
                 item.innerHTML = `
                     <div class="flex items-center space-x-2 overflow-hidden flex-1">
-                        ${listImg ? `<img src="${listImg}" class="w-8 h-8 rounded object-cover shrink-0">` : `<div class="w-8 h-8 rounded bg-slate-800 shrink-0"></div>`}
+                        <img src="${listImg}" class="w-8 h-8 rounded object-cover shrink-0" onerror="this.src='${DEFAULT_THUMB_URL}'">
                         <p class="text-[11px] text-slate-300 truncate">${video._originalCaption || video.caption} (${thumbs.length || 1} img)</p>
                     </div>
                     <div class="flex items-center space-x-1 shrink-0">
@@ -1100,14 +1101,22 @@
         async function deleteVideo(id) {
             if (confirm("এই ভিডিওটি কি সত্যি ডিলিট করতে চান?")) {
                 try {
-                    let response = await fetch(`${API_BASE}/api/delete-video/${id}`, { method: 'DELETE' });
-                    if (response.ok) {
+                    let response = await fetch(`${API_BASE}/api/delete-video/${encodeURIComponent(id)}`, {
+                        method: 'DELETE'
+                    });
+                    let resJson = await response.json().catch(() => ({}));
+                    if (response.ok && resJson.status === "success") {
                         alert("ভিডিও সফলভাবে ডিলিট করা হয়েছে!");
-                        await fetchVideosFromBackend(currentPage);
+                        videosData = videosData.filter(v => String(v.id) !== String(id));
+                        localStorage.removeItem('my_bot_cached_videos');
+                        await renderVideos();
+                        renderAdminVideoList();
                         await fetchBotStats();
+                    } else {
+                        alert("ডিলিট করা যায়নি: " + (resJson.message || "ভিডিও পাওয়া যায়নি"));
                     }
                 } catch (err) {
-                    alert("সার্ভার এরর!");
+                    alert("সার্ভারের সাথে সংযোগ স্থাপন করা যায়নি!");
                 }
             }
         }

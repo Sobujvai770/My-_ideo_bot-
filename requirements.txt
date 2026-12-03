@@ -3,3 +3,4 @@ flask
 pymongo
 flask-cors
 requests
+deep-translator

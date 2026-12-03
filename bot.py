@@ -8,6 +8,7 @@ from flask import Flask, request, jsonify
 from flask_cors import CORS
 from pymongo import MongoClient
 from datetime import datetime, timedelta
+from deep_translator import GoogleTranslator
 
 app = Flask(__name__)
 CORS(app)
@@ -17,6 +18,169 @@ client = MongoClient(MONGO_URI)
 db = client["my_video_bot_db"]
 videos_collection = db["videos"]
 users_collection = db["users"]
+
+SUPPORTED_LANGS = {
+    "bn": "🇧🇩 বাংলা",
+    "en": "🇺🇸 English",
+    "ru": "🇷🇺 Русский",
+    "ko": "🇰🇷 한국어",
+}
+DEFAULT_LANG = "bn"
+
+UI_TEXT = {
+    "bn": {
+        "choose_lang": "🌐 স্বাগতম! অনুগ্রহ করে আপনার পছন্দের ভাষা সিলেক্ট করুন:\n\nআপনি যে ভাষা সিলেক্ট করবেন, বটের সমস্ত লেখা ও ভিডিওর ক্যাপশন সেই ভাষায় থাকবে।",
+        "lang_saved": "✅ আপনার ভাষা **বাংলা** হিসেবে সেভ করা হয়েছে।",
+        "welcome": (
+            "🔥 স্বাগতম প্রিমিয়াম এক্সক্লুসিভ জোনে! 🔥\n\n"
+            "🤫 আপনার কাঙ্ক্ষিত ভিডিওগুলোর আনলিমিটেড অ্যাক্সেস এখন আপনার হাতের মুঠোয়!\n\n"
+            "👇 দেরি না করে নিচের মেনু থেকে অ্যাপটি ওপেন করুন! 👇"
+        ),
+        "watch_web_app": "🎬 Watch Now (Web App)",
+        "change_lang": "🌐 ভাষা পরিবর্তন (Language)",
+        "watch_full_ad": "🎬 Watch Full Video / Sponsor",
+        "main_channel": "📢 Main Channel",
+        "channel_alert": "📢 এটি আমাদের অফিসিয়াল চ্যানেল!",
+        "auto_delete_note": "⏳ ১৫ মিনিট পর আপনার ইনবক্স থেকে ভিডিওটি অটোমেটিক ডিলিট হয়ে যাবে।",
+        "default_caption": "🔥 প্রিমিয়াম ভিডিও!",
+        "send_err": "⚠️ ভিডিও পাঠাতে সমস্যা হয়েছে: {err}",
+        "not_found": "⚠️ দুঃখিত! এই ভিডিওটির ডেটা সার্ভারে পাওয়া যায়নি।",
+        "invalid_lang": "⚠️ ভুল ভাষা নির্বাচন করা হয়েছে।",
+    },
+    "en": {
+        "choose_lang": "🌐 Welcome! Please select your preferred language:\n\nAll bot messages, buttons, and video captions will stay in the language you choose.",
+        "lang_saved": "✅ Your language has been set to **English**.",
+        "welcome": (
+            "🔥 Welcome to the Premium Exclusive Zone! 🔥\n\n"
+            "🤫 Unlimited access to your desired videos is now right at your fingertips!\n\n"
+            "👇 Open the app from the menu below without delay! 👇"
+        ),
+        "watch_web_app": "🎬 Watch Now (Web App)",
+        "change_lang": "🌐 Change Language",
+        "watch_full_ad": "🎬 Watch Full Video / Sponsor",
+        "main_channel": "📢 Main Channel",
+        "channel_alert": "📢 This is our official channel!",
+        "auto_delete_note": "⏳ This video will be automatically deleted from your inbox after 15 minutes.",
+        "default_caption": "🔥 Premium Video!",
+        "send_err": "⚠️ Failed to send video: {err}",
+        "not_found": "⚠️ Sorry! Data for this video was not found on the server.",
+        "invalid_lang": "⚠️ Invalid language selection.",
+    },
+    "ru": {
+        "choose_lang": "🌐 Добро пожаловать! Выберите предпочитаемый язык:\n\nВсе сообщения, кнопки и подписи к видео в боте будут на выбранном вами языке.",
+        "lang_saved": "✅ Язык изменён на **Русский**.",
+        "welcome": (
+            "🔥 Добро пожаловать в премиум-зону! 🔥\n\n"
+            "🤫 Неограниченный доступ к нужным видео теперь всегда под рукой!\n\n"
+            "👇 Откройте приложение через меню ниже! 👇"
+        ),
+        "watch_web_app": "🎬 Watch Now (Web App)",
+        "change_lang": "🌐 Сменить язык",
+        "watch_full_ad": "🎬 Watch Full Video / Sponsor",
+        "main_channel": "📢 Main Channel",
+        "channel_alert": "📢 Это наш официальный канал!",
+        "auto_delete_note": "⏳ Через 15 минут видео будет автоматически удалено из вашего чата.",
+        "default_caption": "🔥 Премиум-видео!",
+        "send_err": "⚠️ Не удалось отправить видео: {err}",
+        "not_found": "⚠️ Извините! Данные этого видео не найдены на сервере.",
+        "invalid_lang": "⚠️ Неверный выбор языка.",
+    },
+    "ko": {
+        "choose_lang": "🌐 환영합니다! 선호하는 언어를 선택해 주세요:\n\n선택한 언어로 봇의 모든 안내와 영상 캡션이 동일하게 표시됩니다.",
+        "lang_saved": "✅ 언어가 **한국어**로 설정되었습니다.",
+        "welcome": (
+            "🔥 프리미엄 전용 공간에 오신 것을 환영합니다! 🔥\n\n"
+            "🤫 원하는 영상들을 이제 언제든 제한 없이 만나보세요!\n\n"
+            "👇 아래 메뉴에서 앱을 바로 열어보세요! 👇"
+        ),
+        "watch_web_app": "🎬 Watch Now (Web App)",
+        "change_lang": "🌐 언어 변경",
+        "watch_full_ad": "🎬 Watch Full Video / Sponsor",
+        "main_channel": "📢 Main Channel",
+        "channel_alert": "📢 공식 채널입니다!",
+        "auto_delete_note": "⏳ 15분 후에 받은 메시지함에서 영상이 자동으로 삭제됩니다.",
+        "default_caption": "🔥 프리미엄 영상!",
+        "send_err": "⚠️ 영상 전송 중 오류가 발생했습니다: {err}",
+        "not_found": "⚠️ 죄송합니다! 서버에서 해당 영상 데이터를 찾을 수 없습니다.",
+        "invalid_lang": "⚠️ 잘못된 언어 선택입니다.",
+    },
+}
+
+
+def get_lang(lang_code):
+    if lang_code in SUPPORTED_LANGS:
+        return lang_code
+    return DEFAULT_LANG
+
+
+def tr(lang_code, key, **kwargs):
+    lang = get_lang(lang_code)
+    text = UI_TEXT.get(lang, UI_TEXT[DEFAULT_LANG]).get(key, UI_TEXT[DEFAULT_LANG].get(key, ""))
+    if kwargs:
+        return text.format(**kwargs)
+    return text
+
+
+def get_user_lang(user_id):
+    doc = users_collection.find_one({"user_id": user_id}, {"lang": 1})
+    if doc and doc.get("lang") in SUPPORTED_LANGS:
+        return doc["lang"]
+    return None
+
+
+def set_user_lang(user_id, lang_code):
+    lang = get_lang(lang_code)
+    users_collection.update_one(
+        {"user_id": user_id},
+        {"$set": {"user_id": user_id, "lang": lang, "last_active": datetime.utcnow()}},
+        upsert=True,
+    )
+    return lang
+
+
+def get_localized_video_caption(video_doc, lang_code):
+    lang = get_lang(lang_code)
+    raw_caption = (video_doc or {}).get("caption") or tr(lang, "default_caption")
+
+    cached_map = (video_doc or {}).get("translated_captions") or {}
+    if lang in cached_map and cached_map[lang]:
+        return cached_map[lang]
+
+    try:
+        translated = GoogleTranslator(source="auto", target=lang).translate(raw_caption)
+        if translated and translated.strip():
+            final_caption = translated.strip()
+            vid_key = (video_doc or {}).get("id")
+            if vid_key:
+                videos_collection.update_one(
+                    {"id": vid_key},
+                    {"$set": {f"translated_captions.{lang}": final_caption}},
+                )
+            return final_caption
+    except Exception as e:
+        print(f"Caption translation error ({lang}): {e}")
+
+    return raw_caption
+
+
+def build_language_keyboard():
+    markup = types.InlineKeyboardMarkup(row_width=2)
+    buttons = [
+        types.InlineKeyboardButton(label, callback_data=f"set_lang:{code}")
+        for code, label in SUPPORTED_LANGS.items()
+    ]
+    markup.add(*buttons)
+    return markup
+
+
+def build_main_menu_keyboard(lang_code):
+    lang = get_lang(lang_code)
+    web_app_url_with_lang = f"{WEB_APP_URL}?lang={lang}"
+    markup = types.InlineKeyboardMarkup(row_width=1)
+    markup.add(types.InlineKeyboardButton(tr(lang, "watch_web_app"), web_app=types.WebAppInfo(url=web_app_url_with_lang)))
+    markup.add(types.InlineKeyboardButton(tr(lang, "change_lang"), callback_data="change_lang_menu"))
+    return markup
+
 
 @app.route('/')
 def home():
@@ -266,10 +430,50 @@ bot = telebot.TeleBot(BOT_TOKEN)
 ADMIN_TELEGRAM_IDS = [8326665891, 8518594452]
 WEB_APP_URL = "https://sobujvai770.github.io/My-_ideo_bot-/"
 
+
+def deliver_video_to_user(chat_id, user_lang, vid_key):
+    lang = get_lang(user_lang)
+    v_data = videos_collection.find_one({"id": vid_key})
+    if not v_data:
+        v_data = videos_collection.find_one({"video_file_id": vid_key})
+
+    if not v_data:
+        bot.send_message(chat_id, tr(lang, "not_found"))
+        return
+
+    localized_caption = get_localized_video_caption(v_data, lang)
+    full_caption = f"{localized_caption}\n\n{tr(lang, 'auto_delete_note')}"
+
+    markup = types.InlineKeyboardMarkup()
+    markup.row(types.InlineKeyboardButton(tr(lang, "watch_full_ad"), url=v_data.get("ad_link", "https://t.me/")))
+    markup.row(types.InlineKeyboardButton(tr(lang, "main_channel"), callback_data="main_channel_info"))
+
+    try:
+        file_to_send = v_data.get("video_file_id") or v_data.get("file_id")
+        sent_msg = bot.send_video(
+            chat_id,
+            file_to_send,
+            caption=full_caption,
+            reply_markup=markup
+        )
+
+        def delete_later(target_chat_id, msg_id):
+            for _ in range(90):
+                time.sleep(10)
+            try:
+                bot.delete_message(target_chat_id, msg_id)
+            except Exception as err:
+                print(f"Auto-delete error: {err}")
+
+        threading.Thread(target=delete_later, args=(chat_id, sent_msg.message_id), daemon=True).start()
+    except Exception as e:
+        bot.send_message(chat_id, tr(lang, "send_err", err=str(e)))
+
+
 @bot.message_handler(commands=['start'])
 def send_welcome(message):
     user_id = message.from_user.id
-    
+
     users_collection.update_one(
         {"user_id": user_id},
         {"$set": {"last_active": datetime.utcnow()}},
@@ -277,56 +481,76 @@ def send_welcome(message):
     )
 
     command_args = message.text.split()
-    
-    if len(command_args) > 1:
-        vid_key = str(command_args[1]).strip()
-        v_data = videos_collection.find_one({"id": vid_key})
-        if not v_data:
-            v_data = videos_collection.find_one({"video_file_id": vid_key})
-        
-        if v_data:
-            markup = types.InlineKeyboardMarkup()
-            markup.row(types.InlineKeyboardButton("🎬 Watch Full Video / Sponsor", url=v_data.get("ad_link", "https://t.me/")))
-            markup.row(types.InlineKeyboardButton("📢 Main Channel", callback_data="main_channel_info"))
-            
-            try:
-                full_caption = f"{v_data.get('caption', '🔥 প্রিমিয়াম ভিডিও!')}\n\n⏳ ১৫ মিনিট পর আপনার ইনবক্স থেকে ভিডিওটি অটোমেটিক ডিলিট হয়ে যাবে।"
-                file_to_send = v_data.get("video_file_id") or v_data.get("file_id")
-                
-                sent_msg = bot.send_video(
-                    message.chat.id, 
-                    file_to_send, 
-                    caption=full_caption, 
-                    reply_markup=markup
-                )
-                
-                def delete_later(chat_id, msg_id):
-                    for _ in range(90):
-                        time.sleep(10)
-                    try:
-                        bot.delete_message(chat_id, msg_id)
-                    except Exception as err:
-                        print(f"Auto-delete error: {err}")
-                
-                threading.Thread(target=delete_later, args=(message.chat.id, sent_msg.message_id), daemon=True).start()
+    vid_key = str(command_args[1]).strip() if len(command_args) > 1 else None
+    saved_lang = get_user_lang(user_id)
 
-            except Exception as e:
-                bot.send_message(message.chat.id, f"⚠️ ভিডিও পাঠাতে সমস্যা হয়েছে: {str(e)}")
-            return
-        else:
-            bot.send_message(message.chat.id, "⚠️ দুঃখিত! এই ভিডিওটির ডেটা সার্ভারে পাওয়া যায়নি।")
-            return
+    # নতুন ইউজার বা এখনো ভাষা সিলেক্ট না করা ইউজার হলে আগে ৪টি ভাষার বাটন দেখাবে
+    if not saved_lang:
+        prompt_text = tr(DEFAULT_LANG, "choose_lang")
+        if vid_key:
+            prompt_text = f"{prompt_text}\n\n⏳ [vid:{vid_key}]"
+        bot.send_message(
+            message.chat.id,
+            prompt_text,
+            reply_markup=build_language_keyboard()
+        )
+        return
 
-    markup = types.InlineKeyboardMarkup()
-    markup.add(types.InlineKeyboardButton("🎬 Watch Now (Web App)", web_app=types.WebAppInfo(url=WEB_APP_URL)))
-    
-    welcome_text = (
-        "🔥 স্বাগতম প্রিমিয়াম এক্সক্লুসিভ জোনে! 🔥\n\n"
-        "🤫 আপনার কাঙ্ক্ষিত ভিডিওগুলোর আনলিমিটেড অ্যাক্সেস এখন আপনার হাতের মুঠোয়!\n\n"
-        "👇 দেরি না করে নিচের মেনু থেকে অ্যাপটি ওপেন করুন! 👇"
+    if vid_key:
+        deliver_video_to_user(message.chat.id, saved_lang, vid_key)
+        return
+
+    bot.send_message(
+        message.chat.id,
+        tr(saved_lang, "welcome"),
+        reply_markup=build_main_menu_keyboard(saved_lang)
     )
-    
-    bot.send_message(message.chat.id, welcome_text, reply_markup=markup)
+
+
+@bot.callback_query_handler(func=lambda call: call.data == "change_lang_menu")
+def callback_change_lang_menu(call):
+    current_lang = get_user_lang(call.from_user.id) or DEFAULT_LANG
+    bot.edit_message_text(
+        tr(current_lang, "choose_lang"),
+        chat_id=call.message.chat.id,
+        message_id=call.message.message_id,
+        reply_markup=build_language_keyboard()
+    )
+    bot.answer_callback_query(call.id)
+
+
+@bot.callback_query_handler(func=lambda call: call.data.startswith("set_lang:"))
+def callback_set_lang(call):
+    chosen_code = call.data.split(":", 1)[1].strip()
+    if chosen_code not in SUPPORTED_LANGS:
+        bot.answer_callback_query(call.id, tr(DEFAULT_LANG, "invalid_lang"), show_alert=True)
+        return
+
+    user_id = call.from_user.id
+    saved_lang = set_user_lang(user_id, chosen_code)
+
+    pending_vid_key = None
+    msg_text = call.message.text or ""
+    if "[vid:" in msg_text and "]" in msg_text:
+        try:
+            start_idx = msg_text.index("[vid:") + 5
+            end_idx = msg_text.index("]", start_idx)
+            pending_vid_key = msg_text[start_idx:end_idx].strip()
+        except Exception:
+            pending_vid_key = None
+
+    bot.answer_callback_query(call.id, tr(saved_lang, "lang_saved"))
+
+    bot.edit_message_text(
+        f"{tr(saved_lang, 'lang_saved')}\n\n{tr(saved_lang, 'welcome')}",
+        chat_id=call.message.chat.id,
+        message_id=call.message.message_id,
+        reply_markup=build_main_menu_keyboard(saved_lang)
+    )
+
+    if pending_vid_key:
+        deliver_video_to_user(call.message.chat.id, saved_lang, pending_vid_key)
+
 
 @bot.message_handler(commands=['broadcast'])
 def broadcast_message(message):
@@ -361,7 +585,8 @@ def broadcast_message(message):
 
 @bot.callback_query_handler(func=lambda call: call.data == "main_channel_info")
 def callback_main_channel(call):
-    bot.answer_callback_query(call.id, "📢 এটি আমাদের অফিসিয়াল চ্যানেল!", show_alert=True)
+    user_lang = get_user_lang(call.from_user.id) or DEFAULT_LANG
+    bot.answer_callback_query(call.id, tr(user_lang, "channel_alert"), show_alert=True)
 
 # ভিডিও, ডকুমেন্ট এবং ছবির File ID সংগ্রহ করার আপডেট হ্যান্ডলার
 @bot.message_handler(content_types=['video', 'document', 'photo'])

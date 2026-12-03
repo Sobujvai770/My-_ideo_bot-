@@ -36,7 +36,6 @@
         <p id="splash-loading-text" class="text-xs text-slate-400 mt-1">লোড হচ্ছে, একটু অপেক্ষা করুন...</p>
     </div>
 
-    <!-- ৪ দেশের ভাষার পপআপ মডাল (বট/মিনি অ্যাপ ওপেন হওয়ার পর আসবে) -->
     <div id="lang-popup-modal" class="fixed inset-0 bg-black/85 flex items-center justify-center p-4 hidden z-[9998]">
         <div class="bg-[#1e293b] w-full max-w-sm rounded-2xl p-5 border border-slate-700 text-center relative shadow-2xl">
             <h3 id="lang-popup-title" class="font-bold text-base text-yellow-400 mb-1.5">🌐 ভাষা নির্বাচন করুন</h3>
@@ -63,8 +62,7 @@
     </header>
 
     <main class="p-4 max-w-md mx-auto space-y-4">
-        
-        <!-- Adsterra Banner 728x90 (Responsive wrapped) -->
+
         <div class="w-full overflow-hidden flex justify-center my-2 rounded-xl bg-[#1e293b] p-1 border border-slate-800">
             <script>
               atOptions = {
@@ -89,7 +87,6 @@
             <p id="video-loading-text" class="text-center text-xs text-slate-500 py-10">ভিডিও লোড হচ্ছে...</p>
         </div>
 
-        <!-- পেজিনেশন নেভিগেশন বার (< Prev | Page X | Next >) -->
         <div id="pagination-container" class="flex justify-center items-center space-x-3 py-4 hidden">
             <button id="prev-btn" onclick="changePage(-1)" class="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs rounded-lg border border-slate-700 transition disabled:opacity-40 disabled:cursor-not-allowed">&lt; Prev</button>
             <span id="page-info" class="text-xs text-yellow-400 font-bold">Page 1</span>
@@ -97,7 +94,6 @@
         </div>
     </main>
 
-    <!-- Deep-Link Shared Post Spotlight Modal -->
     <div id="shared-post-modal" class="fixed inset-0 bg-black/85 flex items-center justify-center p-4 hidden z-50">
         <div class="bg-[#1e293b] w-full max-w-sm rounded-2xl p-4 border border-slate-700 relative shadow-2xl">
             <button onclick="closeSharedPostModal()" class="absolute top-3 right-3 text-slate-400 hover:text-white font-bold text-lg bg-slate-800 w-7 h-7 rounded-full flex items-center justify-center z-10">✕</button>
@@ -108,7 +104,7 @@
     <div id="admin-modal" class="fixed inset-0 bg-black/80 flex items-center justify-center p-4 hidden z-50">
         <div class="bg-[#1e293b] w-full max-w-sm rounded-2xl p-5 border border-slate-700 relative shadow-2xl max-h-[90vh] overflow-y-auto">
             <button onclick="closeAdminModal()" class="absolute top-3 right-3 text-slate-400 hover:text-white font-bold text-lg">✕</button>
-            
+
             <div id="admin-login-box">
                 <h3 class="font-bold text-sm text-yellow-400 mb-3">🔐 অ্যাডমিন প্যানেল লগইন</h3>
                 <input type="password" id="admin-pass" placeholder="পাসওয়ার্ড দিন" class="w-full bg-slate-900 border border-slate-700 rounded-lg p-2.5 text-xs text-white mb-3 focus:outline-none focus:border-orange-500">
@@ -165,9 +161,9 @@
                     <input type="text" id="inp-parts" value="2 Parts" class="w-full bg-slate-900 border border-slate-700 rounded-lg p-2 text-xs text-white mt-1">
                 </div>
                 <button onclick="addNewVideo()" class="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-medium py-2.5 rounded-lg text-xs transition shadow-md mt-2">সংরক্ষণ করুন (Publish)</button>
-                
+
                 <hr class="border-slate-700 my-3">
-                
+
                 <div class="bg-slate-900 p-3 rounded-xl border border-slate-700 space-y-2">
                     <h3 class="font-bold text-xs text-cyan-400">📣 চ্যানেল / গ্রুপ পোস্ট সেটিংস</h3>
                     <input type="text" id="target-channel-id" placeholder="@channel_or_group_username অথবা -1001234567890" class="w-full bg-slate-800 border border-slate-700 rounded-lg p-2 text-xs text-white focus:outline-none focus:border-cyan-400">
@@ -197,7 +193,7 @@
                 <p id="ad-timer-heading" class="text-orange-400 font-bold mb-1">⏰ বাধ্যতামূলক ১০ সেকেন্ড বিজ্ঞাপন দেখুন।</p>
                 <p id="ad-timer-note" class="text-[11px] text-slate-400">• বিজ্ঞাপন পেজে যাওয়ার পর পুরো ১০ সেকেন্ড অপেক্ষা করুন। আগে ফিরলে ভিডিও আনলক হবে না!</p>
             </div>
-            
+
             <a href="#" id="ad-link-btn" target="_blank" onclick="startAdTimer()" class="block w-full bg-red-600 hover:bg-red-700 text-white font-bold py-3 rounded-xl text-xs transition mb-3 shadow-lg">
                 📢 বিজ্ঞাপন দেখুন
             </a>
@@ -211,7 +207,7 @@
     <div id="success-modal" class="fixed inset-0 bg-black/80 flex items-center justify-center p-4 hidden z-50">
         <div class="bg-white text-slate-900 w-full max-w-sm rounded-3xl p-6 relative shadow-2xl text-center">
             <button onclick="closeSuccessModal()" class="absolute top-3 right-3 text-slate-400 hover:text-slate-800 font-bold text-lg bg-slate-100 w-7 h-7 rounded-full flex items-center justify-center">✕</button>
-            
+
             <div class="w-16 h-16 bg-emerald-100 text-emerald-600 rounded-full flex items-center justify-center text-2xl mx-auto mb-4 font-bold">✓</div>
             <h3 id="success-modal-title" class="font-bold text-lg text-slate-800 mb-2">আনলক সম্পন্ন হয়েছে!</h3>
             <p id="success-modal-desc" class="text-xs text-slate-600 mb-6 leading-relaxed">নিচের বাটনটি ক্লিক করলে ভিডিওটি সরাসরি আপনার টেলিগ্রাম ইনবক্সে চলে যাবে।</p>
@@ -472,7 +468,17 @@
                 if (!item._originalCaption) {
                     item._originalCaption = item.caption || getUiText('defaultCaption');
                 }
-                item.caption = await translateCaptionForLang(item._originalCaption, activeLang);
+                const cacheKey = `${activeLang}::${item._originalCaption.trim()}`;
+                if (captionTranslationCache[cacheKey]) {
+                    item.caption = captionTranslationCache[cacheKey];
+                } else {
+                    item.caption = item._originalCaption;
+                    translateCaptionForLang(item._originalCaption, activeLang).then((trText) => {
+                        if (trText && trText !== item.caption) {
+                            item.caption = trText;
+                        }
+                    });
+                }
             }));
         }
 
@@ -567,7 +573,7 @@
 
             try {
                 const controller = new AbortController();
-                const timeoutId = setTimeout(() => controller.abort(), 5000);
+                const timeoutId = setTimeout(() => controller.abort(), 4000);
                 let imgRes = await fetch(`${API_BASE}/api/get-image/${encodeURIComponent(cleanInput)}`, {
                     cache: 'no-store',
                     signal: controller.signal
@@ -584,29 +590,26 @@
             return "";
         }
 
-        async function resolveImageSrc(video) {
-            const thumbs = parseThumbList(video);
-            if (thumbs.length === 0) return "";
-            return await resolveSingleThumb(thumbs[0]);
-        }
-
         async function resolveAllThumbs(video) {
             const thumbs = parseThumbList(video);
             if (thumbs.length === 0) return [];
-            const resolved = await Promise.all(thumbs.map(t => resolveSingleThumb(t)));
+            const resolved = await Promise.all(thumbs.map(async (t) => {
+                const url = await resolveSingleThumb(t);
+                return url || (t.startsWith("http") ? t : "");
+            }));
             return resolved.filter(Boolean);
         }
 
         function buildThumbGalleryHtml(imgList) {
             const validList = (imgList || []).filter(Boolean).slice(0, 5);
             if (validList.length === 0) {
-                return `<div class="w-full h-full flex items-center justify-center bg-slate-900 text-slate-400 text-xs">No Image</div>`;
+                return `<div class="w-full h-full bg-slate-900/80 flex items-center justify-center text-[11px] text-slate-500">📷</div>`;
             }
             if (validList.length === 1) {
-                return `<img src="${validList[0]}" loading="lazy" class="w-full h-full object-cover">`;
+                return `<img src="${validList[0]}" loading="eager" decoding="async" class="w-full h-full object-cover" onerror="this.style.display='none'">`;
             }
             const itemsHtml = validList.slice(0, 4).map(src => `
-                <img src="${src}" loading="lazy" class="w-full h-full object-cover border border-slate-900/50">
+                <img src="${src}" loading="eager" decoding="async" class="w-full h-full object-cover border border-slate-900/50" onerror="this.style.display='none'">
             `).join("");
             const extraBadge = validList.length > 4
                 ? `<div class="absolute bottom-2 right-2 bg-black/80 text-white text-[10px] font-bold px-2 py-0.5 rounded z-10">+${validList.length - 4}</div>`
@@ -712,7 +715,7 @@
 
         async function fetchVideosFromBackend(page = 1) {
             const controller = new AbortController();
-            const timeoutId = setTimeout(() => controller.abort(), 6000);
+            const timeoutId = setTimeout(() => controller.abort(), 5000);
 
             try {
                 let response = await fetch(
@@ -721,7 +724,7 @@
                 );
                 clearTimeout(timeoutId);
                 let data = await response.json();
-                
+
                 let rawVideos = data.videos || {};
                 let parsedList = Array.isArray(rawVideos)
                     ? rawVideos
@@ -730,17 +733,21 @@
                 currentPage = data.current_page || 1;
                 totalPages = data.total_pages || 1;
 
-                if (page === 1 && parsedList.length > 0) {
-                    localStorage.setItem('my_bot_cached_videos', JSON.stringify(parsedList));
-                    localStorage.setItem('my_bot_cached_total_pages', String(totalPages));
-                }
-
                 videosData = parsedList;
                 await prepareLocalizedVideos(videosData);
 
                 await renderVideos();
                 renderPagination();
                 renderAdminVideoList();
+
+                if (page === 1 && videosData.length > 0) {
+                    const cachePayload = videosData.map(v => ({
+                        ...v,
+                        thumbs: Array.isArray(v._resolvedThumbs) && v._resolvedThumbs.length > 0 ? v._resolvedThumbs : parseThumbList(v)
+                    }));
+                    localStorage.setItem('my_bot_cached_videos', JSON.stringify(cachePayload));
+                    localStorage.setItem('my_bot_cached_total_pages', String(totalPages));
+                }
 
                 let deepLinkId = getDeepLinkVideoId();
                 if (deepLinkId && !hasOpenedDeepLinkPost) {
@@ -798,7 +805,7 @@
             const container = document.getElementById('video-container');
             container.innerHTML = '';
 
-            if(videosData.length === 0) {
+            if (videosData.length === 0) {
                 container.innerHTML = `<p class="text-center text-xs text-slate-500 py-10">${getUiText('emptyVideos')}</p>`;
                 return;
             }
@@ -808,6 +815,7 @@
                     videoViews[video.id] = Math.floor(Math.random() * 200) + 300;
                 }
                 const imgList = await resolveAllThumbs(video);
+                video._resolvedThumbs = imgList;
                 return { video, imgList };
             }));
 
@@ -877,7 +885,7 @@
             }
 
             if (ADMIN_TELEGRAM_IDS.length > 0 && currentUserId && !ADMIN_TELEGRAM_IDS.includes(currentUserId)) {
-                return; 
+                return;
             }
 
             document.getElementById('admin-modal').classList.remove('hidden');
@@ -890,7 +898,7 @@
 
         function checkAdminPassword() {
             let pass = document.getElementById('admin-pass').value;
-            if(pass === "17906780Ss") {
+            if (pass === "17906780Ss") {
                 document.getElementById('admin-login-box').classList.add('hidden');
                 document.getElementById('admin-panel-box').classList.remove('hidden');
                 const channelInput = document.getElementById('target-channel-id');
@@ -902,7 +910,7 @@
                 if (statusEl) {
                     statusEl.innerText = '';
                 }
-                fetchBotStats(); 
+                fetchBotStats();
                 renderAdminVideoList();
             } else {
                 alert("ভুল পাসওয়ার্ড! সঠিক পাসওয়ার্ড দিন।");
@@ -1014,19 +1022,26 @@
             let parts = document.getElementById('inp-parts').value.trim();
             let videoId = Date.now().toString();
 
-            if(thumbList.length === 0 || !fileId || !adUrl) {
-                alert("দয়া করে অন্তত ১টি থাম্বনেইল লিংক বা ফাইল আইডি, টেলিগ্রাম ফাইল আইডি এবং অ্যাডস্টেরা লিংক পূরণ করুন!");
+            if (!fileId) {
+                alert("দয়া করে টেলিগ্রাম ভিডিও ফাইল আইডি (File ID) দিন!");
+                return;
+            }
+            if (!adUrl) {
+                alert("দয়া করে অ্যাডস্টেরা ডাইরেক্ট লিংক দিন!");
                 return;
             }
 
-            let primaryThumb = thumbList[0];
+            let finalThumbs = thumbList.length > 0 ? thumbList : ["https://files.catbox.moe/ltjvrt.png"];
+            let primaryThumb = finalThumbs[0];
+
             let newVideo = {
                 id: videoId,
                 parts: parts || "2 Parts",
                 thumbnail: primaryThumb,
-                thumbs: thumbList,
+                thumbs: finalThumbs,
                 caption: caption || "নিউ ভাইরাল ভিডিও 💋",
                 file_id: fileId,
+                video_file_id: fileId,
                 ad_link: adUrl,
                 thumb_link: primaryThumb
             };
@@ -1037,20 +1052,21 @@
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify(newVideo)
                 });
+                let resJson = await response.json().catch(() => ({}));
 
-                if (response.ok) {
+                if (response.ok && resJson.status === "success") {
                     alert("সফলভাবে নতুন ভিডিও সার্ভারে ও মিনি এপে যুক্ত হয়েছে!");
                     document.getElementById('inp-thumb').value = '';
                     document.getElementById('inp-caption').value = '';
                     document.getElementById('inp-videourl').value = '';
                     document.getElementById('inp-adurl').value = '';
-                    await fetchVideosFromBackend(currentPage);
+                    await fetchVideosFromBackend(1);
                     await fetchBotStats();
                 } else {
-                    alert("সার্ভারে সেভ করতে সমস্যা হয়েছে।");
+                    alert("আপলোড ব্যর্থ হয়েছে: " + (resJson.message || `HTTP ${response.status}`));
                 }
             } catch (err) {
-                alert("সার্ভারের সাথে সংযোগ স্থাপন করা যায়নি!");
+                alert("সার্ভারের সাথে সংযোগ স্থাপন করা যায়নি: " + err.message);
             }
         }
 
@@ -1098,7 +1114,7 @@
 
         function openModal(id) {
             applyStaticTranslations();
-            currentUnlockedVideoId = id; 
+            currentUnlockedVideoId = id;
             if (videoViews[id] !== undefined) { videoViews[id] += 1; } else { videoViews[id] = 300; }
             localStorage.setItem('my_bot_real_views', JSON.stringify(videoViews));
             renderVideos();
@@ -1120,7 +1136,7 @@
         }
 
         function closeModal() { document.getElementById('unlock-modal').classList.add('hidden'); }
-        
+
         function openAdTimerModal() {
             applyStaticTranslations();
             document.getElementById('unlock-modal').classList.add('hidden');
@@ -1136,8 +1152,8 @@
             isWaitingForAd = true;
             let timeLeft = 10;
             const statusBox = document.getElementById('timer-status');
-            
-            if(timerInterval) clearInterval(timerInterval);
+
+            if (timerInterval) clearInterval(timerInterval);
 
             timerInterval = setInterval(() => {
                 timeLeft--;
@@ -1171,7 +1187,7 @@
         });
 
         function closeAdModalEarly() {
-            if(timerInterval) clearInterval(timerInterval);
+            if (timerInterval) clearInterval(timerInterval);
             isWaitingForAd = false;
             document.getElementById('ad-timer-modal').classList.add('hidden');
         }
@@ -1181,7 +1197,7 @@
         function sendToTelegramInbox() {
             let videoIdToSent = currentUnlockedVideoId || (videosData.length > 0 ? videosData[0].id : "");
             let targetUrl = `https://t.me/${BOT_USERNAME}?start=${videoIdToSent}`;
-            
+
             document.getElementById('success-modal').classList.add('hidden');
             document.getElementById('unlock-modal').classList.add('hidden');
             document.getElementById('ad-timer-modal').classList.add('hidden');
@@ -1198,7 +1214,6 @@
         }
     </script>
 
-    <!-- Adsterra Social Bar & Popunder Scripts -->
     <script data-cfasync="false" src="https://biomanos.org/14/34a556d069784d780ce94135f106eb95"></script>
     <script data-cfasync="false" src="https://benchform.org/1/1e185f566d7313716dd44d1baa3a595b"></script>
 

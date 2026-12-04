@@ -122,7 +122,7 @@
                         <label class="text-[11px] text-slate-400">আপনার ঘোষণা বা টেক্সট লিখুন:</label>
                         <textarea id="broadcast-msg" rows="3" placeholder="নতুন একটি চমৎকার ভিডিও আপলোড করা হয়েছে, দেখতে নিচের বাটনে ক্লিক করুন!" class="w-full bg-slate-800 border border-slate-700 rounded-lg p-2 text-xs text-white mt-1 focus:outline-none focus:border-yellow-400"></textarea>
                     </div>
-                    <button onclick="sendBroadcast()" class="w-full bg-cyan-600 hover:bg-cyan-500 text-white font-medium py-2 rounded-lg text-xs transition">সবার কাছে পাঠান 🚀</button>
+                    <button id="broadcast-send-btn" type="button" onclick="sendBroadcast()" class="w-full bg-cyan-600 hover:bg-cyan-500 text-white font-medium py-2 rounded-lg text-xs transition disabled:opacity-50">সবার কাছে পাঠান 🚀</button>
                     <p id="broadcast-status" class="text-center text-[11px] mt-1 text-red-400"></p>
                 </div>
 
@@ -350,6 +350,7 @@
 
         let captionTranslationCache = JSON.parse(localStorage.getItem('my_bot_caption_cache') || '{}');
         const imageUrlCache = {};
+        let isSendingBroadcast = false;
 
         function parseThumbList(video) {
             let list = [];
@@ -974,9 +975,11 @@
         }
 
         async function sendBroadcast() {
+            if (isSendingBroadcast) return;
             let photoUrl = document.getElementById('broadcast-photo').value.trim();
             let message = document.getElementById('broadcast-msg').value.trim();
             let statusEl = document.getElementById('broadcast-status');
+            let btnEl = document.getElementById('broadcast-send-btn');
 
             if (!message) {
                 statusEl.innerText = "দয়া করে ঘোষণা বা টেক্সট লিখুন!";
@@ -984,20 +987,31 @@
                 return;
             }
 
+            isSendingBroadcast = true;
+            if (btnEl) {
+                btnEl.disabled = true;
+                btnEl.innerText = "পাঠানো হচ্ছে...";
+            }
             statusEl.innerText = "পাঠানো হচ্ছে, অপেক্ষা করুন...";
             statusEl.className = "text-center text-[11px] mt-1 text-yellow-400";
+
+            const broadcastId = "bc_" + Date.now() + "_" + Math.random().toString(36).slice(2, 8);
 
             try {
                 let response = await fetch(`${API_BASE}/api/broadcast`, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ message: message, photo_url: photoUrl })
+                    body: JSON.stringify({
+                        message: message,
+                        photo_url: photoUrl,
+                        broadcast_id: broadcastId
+                    })
                 });
 
                 let resJson = await response.json();
-                if (response.ok) {
+                if (response.ok && resJson.status === "success") {
                     let sentCount = resJson.sent || 0;
-                    statusEl.innerText = `✅ সফলভাবে ${sentCount} জনের কাছে পাঠানো সম্পন্ন হয়েছে!`;
+                    statusEl.innerText = `✅ সফলভাবে ${sentCount} জনের কাছে একবার করে পাঠানো হয়েছে!`;
                     statusEl.className = "text-center text-[11px] mt-1 text-emerald-400";
                     document.getElementById('broadcast-msg').value = '';
                     document.getElementById('broadcast-photo').value = '';
@@ -1008,6 +1022,12 @@
             } catch (err) {
                 statusEl.innerText = "সার্ভারের সাথে সংযোগ স্থাপন করা যায়নি!";
                 statusEl.className = "text-center text-[11px] mt-1 text-red-400";
+            } finally {
+                isSendingBroadcast = false;
+                if (btnEl) {
+                    btnEl.disabled = false;
+                    btnEl.innerText = "সবার কাছে পাঠান 🚀";
+                }
             }
         }
 

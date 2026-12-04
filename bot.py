@@ -22,6 +22,9 @@ client = MongoClient(MONGO_URI, serverSelectionTimeoutMS=5000, connectTimeoutMS=
 db = client["my_video_bot_db"]
 videos_collection = db["videos"]
 users_collection = db["users"]
+broadcast_logs_collection = db["broadcast_logs"]
+
+DEFAULT_THUMB_URL = "https://files.catbox.moe/ltjvrt.png"
 
 SUPPORTED_LANGS = {
     "bn": "🇧🇩 বাংলা",
@@ -111,6 +114,8 @@ UI_TEXT = {
 }
 
 _CAPTION_MEM_CACHE = {}
+_BROADCAST_LOCK = threading.Lock()
+_ACTIVE_BROADCAST_KEYS = set()
 
 
 def get_lang(lang_code):
@@ -182,6 +187,21 @@ def get_localized_video_caption(video_doc, lang_code):
     return raw_caption
 
 
+def resolve_media_input(media_val, fallback_url=DEFAULT_THUMB_URL):
+    raw = str(media_val or "").strip()
+    if not raw:
+        return fallback_url
+    if raw.startswith("http://") or raw.startswith("https://"):
+        return raw
+    try:
+        file_info = bot.get_file(raw)
+        if file_info and getattr(file_info, "file_path", None):
+            return f"https://api.telegram.org/file/bot{BOT_TOKEN}/{file_info.file_path}"
+    except Exception as e:
+        print(f"Media resolve error for {raw}: {e}")
+    return raw
+
+
 def _extract_thumbs_list(req_data, video_doc=None):
     raw_list = (req_data or {}).get("thumbs")
     if isinstance(raw_list, list) and len(raw_list) > 0:
@@ -205,7 +225,7 @@ def _extract_thumbs_list(req_data, video_doc=None):
     parts = [p.strip() for p in str(raw_single).replace("\n", ",").split(",") if p.strip()]
     if parts:
         return parts[:5]
-    return ["https://files.catbox.moe/ltjvrt.png"]
+    return [DEFAULT_THUMB_URL]
 
 
 def build_language_keyboard():
@@ -227,6 +247,84 @@ def build_main_menu_keyboard(lang_code):
     return markup
 
 
+def _send_single_notice_to_user(uid, broadcast_text, photo_input, markup):
+    clean_photo = str(photo_input or "").strip()
+    if clean_photo:
+        try:
+            bot.send_photo(uid, photo=clean_photo, caption=broadcast_text, reply_markup=markup)
+            return True
+        except Exception:
+            resolved_url = resolve_media_input(clean_photo, fallback_url="")
+            if resolved_url and (resolved_url.startswith("http://") or resolved_url.startswith("https://")):
+                try:
+                    bot.send_photo(uid, photo=resolved_url, caption=broadcast_text, reply_markup=markup)
+                    return True
+                except Exception:
+                    pass
+    bot.send_message(uid, broadcast_text, reply_markup=markup)
+    return True
+
+
+def _run_unique_broadcast(broadcast_text, photo_input, broadcast_id):
+    dedup_key = f"{broadcast_id}:{broadcast_text.strip()}:{str(photo_input or '').strip()}"
+    with _BROADCAST_LOCK:
+        if dedup_key in _ACTIVE_BROADCAST_KEYS:
+            return 0, 0
+        _ACTIVE_BROADCAST_KEYS.add(dedup_key)
+
+    try:
+        already_sent = broadcast_logs_collection.find_one({"broadcast_id": broadcast_id})
+        if already_sent:
+            return already_sent.get("sent", 0), already_sent.get("failed", 0)
+
+        raw_user_ids = users_collection.distinct("user_id")
+        unique_user_ids = []
+        seen_uids = set()
+        for raw_uid in raw_user_ids:
+            try:
+                uid_int = int(raw_uid)
+                if uid_int not in seen_uids:
+                    seen_uids.add(uid_int)
+                    unique_user_ids.append(uid_int)
+            except Exception:
+                continue
+
+        sent_count = 0
+        failed_count = 0
+        already_delivered_uids = set()
+
+        markup = types.InlineKeyboardMarkup()
+        markup.add(types.InlineKeyboardButton("🎬 Open Video / Watch Now", web_app=types.WebAppInfo(url=WEB_APP_URL)))
+
+        for uid in unique_user_ids:
+            if uid in already_delivered_uids:
+                continue
+            already_delivered_uids.add(uid)
+            try:
+                _send_single_notice_to_user(uid, broadcast_text, photo_input, markup)
+                sent_count += 1
+                time.sleep(0.03)
+            except Exception:
+                failed_count += 1
+
+        broadcast_logs_collection.update_one(
+            {"broadcast_id": broadcast_id},
+            {
+                "$set": {
+                    "broadcast_id": broadcast_id,
+                    "sent": sent_count,
+                    "failed": failed_count,
+                    "created_at": datetime.utcnow(),
+                }
+            },
+            upsert=True,
+        )
+        return sent_count, failed_count
+    finally:
+        with _BROADCAST_LOCK:
+            _ACTIVE_BROADCAST_KEYS.discard(dedup_key)
+
+
 @app.route('/')
 def home():
     return "Bot and MongoDB API are running and alive!"
@@ -235,11 +333,11 @@ def home():
 @app.route('/api/bot-stats', methods=['GET'])
 def bot_stats():
     try:
-        total_users = users_collection.count_documents({})
+        total_users = len(users_collection.distinct("user_id"))
         total_videos = videos_collection.count_documents({})
 
         ten_minutes_ago = datetime.utcnow() - timedelta(minutes=10)
-        live_users = users_collection.count_documents({"last_active": {"$gte": ten_minutes_ago}})
+        live_users = len(users_collection.distinct("user_id", {"last_active": {"$gte": ten_minutes_ago}}))
 
         res = jsonify({
             "total_users": total_users,
@@ -410,36 +508,18 @@ def broadcast_api():
 
     try:
         req_data = request.get_json(silent=True) or {}
-        broadcast_text = req_data.get("message")
+        broadcast_text = str(req_data.get("message") or "").strip()
         photo_input = str(req_data.get("photo_url") or "").strip()
+        broadcast_id = str(req_data.get("broadcast_id") or f"api_{int(time.time() * 1000)}").strip()
 
         if not broadcast_text:
             res = jsonify({"status": "error", "message": "Message is required!"})
             res.headers.add("Access-Control-Allow-Origin", "*")
             return res, 400
 
-        unique_user_ids = users_collection.distinct("user_id")
-        sent_count = 0
+        sent_count, failed_count = _run_unique_broadcast(broadcast_text, photo_input, broadcast_id)
 
-        markup = types.InlineKeyboardMarkup()
-        markup.add(types.InlineKeyboardButton("🎬 Open Video / Watch Now", web_app=types.WebAppInfo(url=WEB_APP_URL)))
-
-        for uid in unique_user_ids:
-            try:
-                if photo_input:
-                    try:
-                        bot.send_photo(uid, photo=photo_input, caption=broadcast_text, reply_markup=markup)
-                    except Exception:
-                        bot.send_message(uid, broadcast_text, reply_markup=markup)
-                else:
-                    bot.send_message(uid, broadcast_text, reply_markup=markup)
-
-                sent_count += 1
-                time.sleep(0.02)
-            except Exception:
-                pass
-
-        res = jsonify({"status": "success", "sent": sent_count})
+        res = jsonify({"status": "success", "sent": sent_count, "failed": failed_count, "broadcast_id": broadcast_id})
         res.headers.add("Access-Control-Allow-Origin", "*")
         return res, 200
     except Exception as e:
@@ -479,7 +559,9 @@ def post_to_channel():
 
         video_doc = videos_collection.find_one({"id": video_id}) or {}
         caption = custom_caption or video_doc.get("caption") or "🔥 প্রিমিয়াম ভিডিও!"
-        thumbs_list = [custom_photo] if custom_photo else _extract_thumbs_list(req_data, video_doc)
+        raw_thumbs = [custom_photo] if custom_photo else _extract_thumbs_list(req_data, video_doc)
+        thumbs_list = [resolve_media_input(t, fallback_url=DEFAULT_THUMB_URL) for t in raw_thumbs[:5]]
+        thumbs_list = [t for t in thumbs_list if t] or [DEFAULT_THUMB_URL]
 
         bot_username = "my_video8_bot"
         deep_link = f"https://t.me/{bot_username}?startapp={video_id}"
@@ -528,6 +610,11 @@ def post_to_channel():
 def get_telegram_image(file_id):
     try:
         clean_fid = urllib.parse.unquote(str(file_id or "")).strip()
+        if not clean_fid:
+            res = jsonify({"status": "success", "url": DEFAULT_THUMB_URL})
+            res.headers.add("Access-Control-Allow-Origin", "*")
+            return res, 200
+
         if clean_fid.startswith("http://") or clean_fid.startswith("https://"):
             res = jsonify({"status": "success", "url": clean_fid})
             res.headers.add("Access-Control-Allow-Origin", "*")
@@ -539,7 +626,7 @@ def get_telegram_image(file_id):
         res.headers.add("Access-Control-Allow-Origin", "*")
         return res, 200
     except Exception as e:
-        res = jsonify({"status": "error", "message": str(e), "url": "https://files.catbox.moe/ltjvrt.png"})
+        res = jsonify({"status": "error", "message": str(e), "url": DEFAULT_THUMB_URL})
         res.headers.add("Access-Control-Allow-Origin", "*")
         return res, 200
 
@@ -698,22 +785,13 @@ def broadcast_message(message):
         bot.reply_to(message, "⚠️ সঠিক নিয়মে দিন। যেমন:\n`/broadcast আপনার ঘোষণা এখানে লিখুন`", parse_mode="Markdown")
         return
 
-    broadcast_text = text_parts[1]
-    unique_user_ids = users_collection.distinct("user_id")
+    broadcast_text = str(text_parts[1] or "").strip()
+    if not broadcast_text:
+        bot.reply_to(message, "⚠️ ঘোষণার লেখা খালি রাখা যাবে না!")
+        return
 
-    sent_count = 0
-    failed_count = 0
-
-    markup = types.InlineKeyboardMarkup()
-    markup.add(types.InlineKeyboardButton("🎬 Open Video / Watch Now", web_app=types.WebAppInfo(url=WEB_APP_URL)))
-
-    for uid in unique_user_ids:
-        try:
-            bot.send_message(uid, broadcast_text, reply_markup=markup)
-            sent_count += 1
-            time.sleep(0.02)
-        except Exception:
-            failed_count += 1
+    cmd_broadcast_id = f"cmd_{message.chat.id}_{message.message_id}"
+    sent_count, failed_count = _run_unique_broadcast(broadcast_text, "", cmd_broadcast_id)
 
     bot.reply_to(message, f"✅ ব্রডকাস্ট সম্পন্ন হয়েছে!\n\nসফলভাবে গেছে: {sent_count} জন\nব্যর্থ হয়েছে: {failed_count} জন")
 

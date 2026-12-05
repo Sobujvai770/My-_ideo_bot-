@@ -114,6 +114,7 @@ UI_TEXT = {
 }
 
 _CAPTION_MEM_CACHE = {}
+_IMAGE_URL_CACHE = {}
 _BROADCAST_LOCK = threading.Lock()
 _ACTIVE_BROADCAST_KEYS = set()
 
@@ -193,13 +194,17 @@ def resolve_media_input(media_val, fallback_url=DEFAULT_THUMB_URL):
         return fallback_url
     if raw.startswith("http://") or raw.startswith("https://"):
         return raw
+    if raw in _IMAGE_URL_CACHE:
+        return _IMAGE_URL_CACHE[raw]
     try:
         file_info = bot.get_file(raw)
         if file_info and getattr(file_info, "file_path", None):
-            return f"https://api.telegram.org/file/bot{BOT_TOKEN}/{file_info.file_path}"
+            resolved = f"https://api.telegram.org/file/bot{BOT_TOKEN}/{file_info.file_path}"
+            _IMAGE_URL_CACHE[raw] = resolved
+            return resolved
     except Exception as e:
         print(f"Media resolve error for {raw}: {e}")
-    return raw
+    return fallback_url
 
 
 def _extract_thumbs_list(req_data, video_doc=None):
@@ -620,8 +625,14 @@ def get_telegram_image(file_id):
             res.headers.add("Access-Control-Allow-Origin", "*")
             return res, 200
 
+        if clean_fid in _IMAGE_URL_CACHE:
+            res = jsonify({"status": "success", "url": _IMAGE_URL_CACHE[clean_fid]})
+            res.headers.add("Access-Control-Allow-Origin", "*")
+            return res, 200
+
         file_info = bot.get_file(clean_fid)
         file_url = f"https://api.telegram.org/file/bot{BOT_TOKEN}/{file_info.file_path}"
+        _IMAGE_URL_CACHE[clean_fid] = file_url
         res = jsonify({"status": "success", "url": file_url})
         res.headers.add("Access-Control-Allow-Origin", "*")
         return res, 200

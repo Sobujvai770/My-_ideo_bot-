@@ -349,8 +349,29 @@
         };
 
         let captionTranslationCache = JSON.parse(localStorage.getItem('my_bot_caption_cache') || '{}');
-        const imageUrlCache = {};
+        const imageUrlCache = JSON.parse(localStorage.getItem('my_bot_image_url_cache') || '{}');
         let isSendingBroadcast = false;
+        let isPageLoading = false;
+
+        function persistImageUrlCache() {
+            try {
+                const keys = Object.keys(imageUrlCache);
+                if (keys.length > 300) {
+                    keys.slice(0, keys.length - 300).forEach(k => delete imageUrlCache[k]);
+                }
+                localStorage.setItem('my_bot_image_url_cache', JSON.stringify(imageUrlCache));
+            } catch (e) {}
+        }
+
+        function clearAllPageCaches() {
+            try {
+                Object.keys(localStorage).forEach(k => {
+                    if (k.startsWith('my_bot_cached_videos')) {
+                        localStorage.removeItem(k);
+                    }
+                });
+            } catch (e) {}
+        }
 
         function parseThumbList(video) {
             let list = [];
@@ -571,19 +592,22 @@
             if (cleanInput.startsWith("http://") || cleanInput.startsWith("https://")) {
                 return cleanInput;
             }
-            if (imageUrlCache[cleanInput]) return imageUrlCache[cleanInput];
+            if (imageUrlCache[cleanInput] && imageUrlCache[cleanInput] !== DEFAULT_THUMB_URL) {
+                return imageUrlCache[cleanInput];
+            }
 
             try {
                 const controller = new AbortController();
-                const timeoutId = setTimeout(() => controller.abort(), 5000);
+                const timeoutId = setTimeout(() => controller.abort(), 8000);
                 let imgRes = await fetch(`${API_BASE}/api/get-image/${encodeURIComponent(cleanInput)}`, {
                     cache: 'no-store',
                     signal: controller.signal
                 });
                 clearTimeout(timeoutId);
                 let imgData = await imgRes.json();
-                if (imgData && imgData.status === "success" && imgData.url) {
+                if (imgData && imgData.status === "success" && imgData.url && imgData.url !== DEFAULT_THUMB_URL) {
                     imageUrlCache[cleanInput] = imgData.url;
+                    persistImageUrlCache();
                     return imgData.url;
                 }
             } catch (err) {
@@ -595,8 +619,12 @@
         async function resolveAllThumbs(video) {
             const thumbs = parseThumbList(video);
             if (thumbs.length === 0) return [DEFAULT_THUMB_URL];
-            const resolved = await Promise.all(thumbs.map(t => resolveSingleThumb(t)));
-            return resolved.filter(Boolean);
+            const results = [];
+            for (const t of thumbs) {
+                const url = await resolveSingleThumb(t);
+                results.push(url || DEFAULT_THUMB_URL);
+            }
+            return results;
         }
 
         function buildThumbGalleryHtml(imgList) {
@@ -696,9 +724,9 @@
             }
         }
 
-        function renderCachedVideosImmediately() {
+        function renderCachedVideosImmediately(page = 1) {
             try {
-                const cachedRaw = JSON.parse(localStorage.getItem('my_bot_cached_videos') || '[]');
+                const cachedRaw = JSON.parse(localStorage.getItem(`my_bot_cached_videos_p${page}`) || '[]');
                 const cachedPages = parseInt(localStorage.getItem('my_bot_cached_total_pages') || '1', 10);
                 if (Array.isArray(cachedRaw) && cachedRaw.length > 0) {
                     videosData = cachedRaw;
@@ -706,19 +734,22 @@
                     renderVideos();
                     renderPagination();
                     hideSplashScreen();
+                    return true;
                 }
             } catch (e) {
                 console.error("Cache read error:", e);
             }
+            return false;
         }
 
         async function fetchVideosFromBackend(page = 1) {
+            const targetPage = Math.max(1, parseInt(page, 10) || 1);
             const controller = new AbortController();
-            const timeoutId = setTimeout(() => controller.abort(), 5000);
+            const timeoutId = setTimeout(() => controller.abort(), 9000);
 
             try {
                 let response = await fetch(
-                    `${API_BASE}/api/get-videos?page=${page}&lang=${encodeURIComponent(getActiveLang())}&t=` + new Date().getTime(),
+                    `${API_BASE}/api/get-videos?page=${targetPage}&lang=${encodeURIComponent(getActiveLang())}&t=` + new Date().getTime(),
                     { cache: 'no-store', signal: controller.signal }
                 );
                 clearTimeout(timeoutId);
@@ -729,8 +760,8 @@
                     ? rawVideos
                     : Object.keys(rawVideos).map(key => ({ id: key, ...rawVideos[key] }));
 
-                currentPage = data.current_page || 1;
-                totalPages = data.total_pages || 1;
+                currentPage = parseInt(data.current_page, 10) || targetPage;
+                totalPages = parseInt(data.total_pages, 10) || 1;
 
                 videosData = parsedList;
                 await prepareLocalizedVideos(videosData);
@@ -739,12 +770,12 @@
                 renderPagination();
                 renderAdminVideoList();
 
-                if (page === 1 && videosData.length > 0) {
+                if (videosData.length > 0) {
                     const cachePayload = videosData.map(v => ({
                         ...v,
                         thumbs: Array.isArray(v._resolvedThumbs) && v._resolvedThumbs.length > 0 ? v._resolvedThumbs : parseThumbList(v)
                     }));
-                    localStorage.setItem('my_bot_cached_videos', JSON.stringify(cachePayload));
+                    localStorage.setItem(`my_bot_cached_videos_p${currentPage}`, JSON.stringify(cachePayload));
                     localStorage.setItem('my_bot_cached_total_pages', String(totalPages));
                 }
 
@@ -755,11 +786,12 @@
             } catch (err) {
                 clearTimeout(timeoutId);
                 console.error("Fetch error:", err);
-                if (videosData.length === 0) {
+                const hadCache = renderCachedVideosImmediately(targetPage);
+                if (!hadCache && videosData.length === 0) {
                     document.getElementById('video-container').innerHTML = `
                         <div class="text-center py-8 space-y-2">
                             <p class="text-xs text-red-400">${getUiText('fetchErr')}</p>
-                            <button type="button" onclick="fetchVideosFromBackend(${page})" class="bg-slate-800 hover:bg-slate-700 text-yellow-400 text-xs px-3 py-1.5 rounded-lg border border-slate-700">Retry</button>
+                            <button type="button" onclick="fetchVideosFromBackend(${targetPage})" class="bg-slate-800 hover:bg-slate-700 text-yellow-400 text-xs px-3 py-1.5 rounded-lg border border-slate-700">Retry</button>
                         </div>
                     `;
                 }
@@ -784,7 +816,7 @@
         }
 
         applyStaticTranslations();
-        renderCachedVideosImmediately();
+        renderCachedVideosImmediately(1);
         fetchVideosFromBackend(currentPage);
 
         setTimeout(() => {
@@ -809,15 +841,22 @@
                 return;
             }
 
-            const resolvedList = await Promise.all(videosData.map(async (video) => {
-                if (videoViews[video.id] === undefined) {
-                    videoViews[video.id] = Math.floor(Math.random() * 200) + 300;
-                }
-                const imgList = await resolveAllThumbs(video);
-                video._resolvedThumbs = imgList;
-                return { video, imgList };
-            }));
+            const resolvedList = [];
+            const batchSize = 4;
+            for (let i = 0; i < videosData.length; i += batchSize) {
+                const batch = videosData.slice(i, i + batchSize);
+                const batchResolved = await Promise.all(batch.map(async (video) => {
+                    if (videoViews[video.id] === undefined) {
+                        videoViews[video.id] = Math.floor(Math.random() * 200) + 300;
+                    }
+                    const imgList = await resolveAllThumbs(video);
+                    video._resolvedThumbs = imgList;
+                    return { video, imgList };
+                }));
+                resolvedList.push(...batchResolved);
+            }
 
+            container.innerHTML = '';
             resolvedList.forEach(({ video, imgList }) => {
                 let totalViews = videoViews[video.id];
                 let formattedViews = totalViews > 1000 ? (totalViews / 1000).toFixed(1) + 'k' : totalViews;
@@ -862,18 +901,28 @@
             }
             paginationContainer.classList.remove('hidden');
 
-            document.getElementById('page-info').innerText = `${getUiText('pageLabel')} ${currentPage}`;
+            document.getElementById('page-info').innerText = `${getUiText('pageLabel')} ${currentPage} / ${totalPages}`;
             document.getElementById('prev-btn').innerText = getUiText('prevBtn');
             document.getElementById('next-btn').innerText = getUiText('nextBtn');
-            document.getElementById('prev-btn').disabled = currentPage <= 1;
-            document.getElementById('next-btn').disabled = currentPage >= totalPages;
+            document.getElementById('prev-btn').disabled = isPageLoading || currentPage <= 1;
+            document.getElementById('next-btn').disabled = isPageLoading || currentPage >= totalPages;
         }
 
-        function changePage(direction) {
+        async function changePage(direction) {
+            if (isPageLoading) return;
             let newPage = currentPage + direction;
             if (newPage >= 1 && newPage <= totalPages) {
-                fetchVideosFromBackend(newPage);
+                isPageLoading = true;
+                currentPage = newPage;
+                renderPagination();
+                document.getElementById('video-container').innerHTML = `<p class="text-center text-xs text-slate-400 py-10">${getUiText('videoLoading')}</p>`;
                 window.scrollTo({ top: 0, behavior: 'smooth' });
+                try {
+                    await fetchVideosFromBackend(newPage);
+                } finally {
+                    isPageLoading = false;
+                    renderPagination();
+                }
             }
         }
 
@@ -1078,7 +1127,7 @@
                     document.getElementById('inp-caption').value = '';
                     document.getElementById('inp-videourl').value = '';
                     document.getElementById('inp-adurl').value = '';
-                    localStorage.removeItem('my_bot_cached_videos');
+                    clearAllPageCaches();
                     await fetchVideosFromBackend(1);
                     await fetchBotStats();
                 } else {
@@ -1128,7 +1177,7 @@
                     if (response.ok && resJson.status === "success") {
                         alert("ভিডিও সফলভাবে ডিলিট করা হয়েছে!");
                         videosData = videosData.filter(v => String(v.id) !== String(id));
-                        localStorage.removeItem('my_bot_cached_videos');
+                        clearAllPageCaches();
                         await renderVideos();
                         renderAdminVideoList();
                         await fetchBotStats();

@@ -23,6 +23,7 @@ db = client["my_video_bot_db"]
 videos_collection = db["videos"]
 users_collection = db["users"]
 broadcast_logs_collection = db["broadcast_logs"]
+channel_settings_collection = db["channel_settings"]
 
 DEFAULT_THUMB_URL = "https://files.catbox.moe/ltjvrt.png"
 
@@ -246,15 +247,67 @@ def normalize_target_chat(raw_chat):
     s = str(raw_chat or "").strip()
     if not s:
         return ""
+
+    if s.startswith("https://") or s.startswith("http://"):
+        parsed = urllib.parse.urlparse(s)
+        host = (parsed.netloc or "").lower()
+        path = (parsed.path or "").strip("/")
+        if "t.me" in host or "telegram.me" in host or "telegram.dog" in host:
+            if path.startswith("c/"):
+                parts = path.split("/")
+                if len(parts) >= 2 and parts[1].isdigit():
+                    return int(f"-100{parts[1]}")
+            if path and not path.startswith("+") and not path.lower().startswith("joinchat"):
+                username = path.split("/")[0].lstrip("@").strip()
+                if username:
+                    return "@" + username
+
     if "t.me/" in s:
-        s = s.split("t.me/", 1)[1].strip("/").split("/")[0].strip()
-        if s.startswith("c/"):
-            parts = s.split("/")
-            if len(parts) >= 2 and parts[1].isdigit():
-                return f"-100{parts[1]}"
-    if s.startswith("@") or s.lstrip("-").isdigit():
-        return s
-    return "@" + s
+        tail = s.split("t.me/", 1)[1].strip("/").split("/")[0].strip()
+        if tail.startswith("c/"):
+            c_parts = s.split("t.me/c/", 1)[1].strip("/").split("/")
+            if c_parts and c_parts[0].isdigit():
+                return int(f"-100{c_parts[0]}")
+        if tail and not tail.startswith("+") and not tail.lower().startswith("joinchat"):
+            return "@" + tail.lstrip("@")
+
+    if s.startswith("@"):
+        clean_user = s[1:].strip()
+        return "@" + clean_user if clean_user else ""
+
+    if s.lstrip("-").isdigit():
+        num_val = int(s)
+        if num_val > 0 and len(s) >= 10:
+            return int(f"-100{num_val}")
+        return num_val
+
+    return "@" + s.lstrip("@")
+
+
+def prepare_and_verify_chat(raw_target):
+    normalized = normalize_target_chat(raw_target)
+    if not normalized:
+        raise ValueError("চ্যানেল বা গ্রুপের @username, t.me লিংক অথবা Chat ID দিন!")
+
+    candidates = [normalized]
+    if isinstance(normalized, int) and normalized > 0:
+        candidates.append(int(f"-100{normalized}"))
+    elif isinstance(normalized, str) and normalized.isdigit():
+        num = int(normalized)
+        candidates.append(num)
+        candidates.append(int(f"-100{num}"))
+
+    last_err = None
+    for cand in candidates:
+        try:
+            chat_obj = bot.get_chat(cand)
+            resolved_id = getattr(chat_obj, "id", cand)
+            return resolved_id, chat_obj
+        except Exception as err:
+            last_err = err
+            continue
+
+    raise last_err if last_err else RuntimeError("Chat not found")
 
 
 def build_language_keyboard():
@@ -565,11 +618,18 @@ def post_to_channel():
         response.headers.add("Access-Control-Allow-Methods", "POST")
         return response
 
+    target_chat = ""
     try:
         req_data = request.get_json(silent=True) or {}
         video_id = str(req_data.get("video_id") or req_data.get("id") or "").strip()
-        raw_target = req_data.get("channel_id") or req_data.get("chat_id") or os.environ.get("CHANNEL_ID") or ""
-        target_chat = normalize_target_chat(raw_target)
+        saved_cfg = channel_settings_collection.find_one({"key": "default_target"}) or {}
+        raw_target = (
+            req_data.get("channel_id")
+            or req_data.get("chat_id")
+            or saved_cfg.get("chat_id")
+            or os.environ.get("CHANNEL_ID")
+            or ""
+        )
         custom_caption = str(req_data.get("caption") or "").strip()
         custom_photo = normalize_url_or_id(req_data.get("photo_url") or "")
 
@@ -578,16 +638,39 @@ def post_to_channel():
             res.headers.add("Access-Control-Allow-Origin", "*")
             return res, 400
 
-        if not target_chat:
-            res = jsonify({"status": "error", "message": "চ্যানেল বা গ্রুপের @username অথবা -100... Chat ID দিন!"})
-            res.headers.add("Access-Control-Allow-Origin", "*")
-            return res, 400
+        resolved_chat_id, chat_obj = prepare_and_verify_chat(raw_target)
+        target_chat = str(resolved_chat_id)
+
+        channel_settings_collection.update_one(
+            {"key": "default_target"},
+            {
+                "$set": {
+                    "key": "default_target",
+                    "raw_input": str(raw_target).strip(),
+                    "chat_id": resolved_chat_id,
+                    "title": getattr(chat_obj, "title", "") or "",
+                    "username": getattr(chat_obj, "username", "") or "",
+                    "updated_at": datetime.utcnow(),
+                }
+            },
+            upsert=True,
+        )
 
         video_doc = videos_collection.find_one({"id": video_id}) or {}
         caption = custom_caption or video_doc.get("caption") or "🔥 প্রিমিয়াম ভিডিও!"
         raw_thumbs = [custom_photo] if custom_photo else _extract_thumbs_list(req_data, video_doc)
-        thumbs_list = [resolve_media_input(t, fallback_url=DEFAULT_THUMB_URL) for t in raw_thumbs[:5]]
-        thumbs_list = [t for t in thumbs_list if t] or [DEFAULT_THUMB_URL]
+
+        candidate_photos = []
+        for t in raw_thumbs[:5]:
+            clean_t = normalize_url_or_id(t)
+            if not clean_t:
+                continue
+            resolved_t = resolve_media_input(clean_t, fallback_url=DEFAULT_THUMB_URL)
+            for item in (clean_t, resolved_t):
+                if item and item not in candidate_photos:
+                    candidate_photos.append(item)
+        if not candidate_photos:
+            candidate_photos = [DEFAULT_THUMB_URL]
 
         bot_username = "my_video8_bot"
         deep_link = f"https://t.me/{bot_username}?startapp={video_id}"
@@ -605,34 +688,42 @@ def post_to_channel():
         )
 
         posted_with_media = False
-        if len(thumbs_list) > 1:
+        if len(candidate_photos) > 1:
             try:
                 media_group = [
                     types.InputMediaPhoto(media=p, caption=caption if idx == 0 else "")
-                    for idx, p in enumerate(thumbs_list[:5])
+                    for idx, p in enumerate(candidate_photos[:5])
                 ]
-                bot.send_media_group(target_chat, media_group)
-                bot.send_message(target_chat, f"👇 {caption}", reply_markup=markup)
+                bot.send_media_group(resolved_chat_id, media_group)
+                bot.send_message(resolved_chat_id, f"👇 {caption}", reply_markup=markup)
                 posted_with_media = True
             except Exception as media_err:
-                if "chat not found" in str(media_err).lower():
+                if "chat not found" in str(media_err).lower() or "forbidden" in str(media_err).lower():
                     raise
                 print(f"Media group post fallback: {media_err}")
 
         if not posted_with_media:
-            try:
-                bot.send_photo(
-                    target_chat,
-                    photo=thumbs_list[0],
-                    caption=caption,
-                    reply_markup=markup
-                )
-            except Exception as photo_err:
-                if "chat not found" in str(photo_err).lower():
-                    raise
-                print(f"Single photo post fallback: {photo_err}")
+            photo_sent = False
+            for p_src in candidate_photos:
+                try:
+                    bot.send_photo(
+                        resolved_chat_id,
+                        photo=p_src,
+                        caption=caption,
+                        reply_markup=markup
+                    )
+                    photo_sent = True
+                    break
+                except Exception as photo_err:
+                    err_low = str(photo_err).lower()
+                    if "chat not found" in err_low or "forbidden" in err_low or "not enough rights" in err_low:
+                        raise
+                    print(f"Single photo post fallback ({p_src}): {photo_err}")
+                    continue
+
+            if not photo_sent:
                 bot.send_message(
-                    target_chat,
+                    resolved_chat_id,
                     f"{caption}\n\n🔗 {deep_link}",
                     reply_markup=markup
                 )
@@ -640,16 +731,23 @@ def post_to_channel():
         res = jsonify({
             "status": "success",
             "message": f"{target_chat}-এ পোস্ট পাঠানো হয়েছে!",
+            "chat_id": resolved_chat_id,
             "deep_link": deep_link
         })
         res.headers.add("Access-Control-Allow-Origin", "*")
         return res, 200
     except Exception as e:
         err_text = str(e)
-        if "chat not found" in err_text.lower():
+        err_low = err_text.lower()
+        if "chat not found" in err_low or "chat_id is empty" in err_low:
             friendly_msg = (
                 f"Chat not found ({target_chat or 'unknown'}): নিশ্চিত করুন বট (@my_video8_bot) ওই চ্যানেল বা গ্রুপে "
-                f"অ্যাডমিন হিসেবে যুক্ত আছে এবং সঠিক @username অথবা -100... Chat ID দিয়েছেন।"
+                f"অ্যাডমিন হিসেবে যুক্ত আছে এবং সঠিক @username, t.me লিংক অথবা -100... Chat ID দিয়েছেন।"
+            )
+        elif "forbidden" in err_low or "not enough rights" in err_low or "have no rights" in err_low or "kicked" in err_low:
+            friendly_msg = (
+                f"Permission denied ({target_chat or 'unknown'}): চ্যানেল বা গ্রুপে বট (@my_video8_bot)-কে "
+                f"অ্যাডমিন করে মেসেজ পোস্ট করার অনুমতি দিন।"
             )
         else:
             friendly_msg = err_text

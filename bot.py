@@ -188,8 +188,17 @@ def get_localized_video_caption(video_doc, lang_code):
     return raw_caption
 
 
+def normalize_url_or_id(raw_val):
+    s = str(raw_val or "").strip()
+    if s.startswith("http://") or s.startswith("https://"):
+        return s
+    if s.startswith("t.me/") or s.startswith("www.") or s.startswith("files.catbox.moe/"):
+        return "https://" + s.lstrip("/")
+    return s
+
+
 def resolve_media_input(media_val, fallback_url=DEFAULT_THUMB_URL):
-    raw = str(media_val or "").strip()
+    raw = normalize_url_or_id(media_val)
     if not raw:
         return fallback_url
     if raw.startswith("http://") or raw.startswith("https://"):
@@ -204,19 +213,19 @@ def resolve_media_input(media_val, fallback_url=DEFAULT_THUMB_URL):
             return resolved
     except Exception as e:
         print(f"Media resolve error for {raw}: {e}")
-    return fallback_url
+    return raw
 
 
 def _extract_thumbs_list(req_data, video_doc=None):
     raw_list = (req_data or {}).get("thumbs")
     if isinstance(raw_list, list) and len(raw_list) > 0:
-        cleaned = [str(x).strip() for x in raw_list if str(x).strip()]
+        cleaned = [normalize_url_or_id(x) for x in raw_list if str(x or "").strip()]
         if cleaned:
             return cleaned[:5]
 
     doc_list = (video_doc or {}).get("thumbs")
     if isinstance(doc_list, list) and len(doc_list) > 0:
-        cleaned_doc = [str(x).strip() for x in doc_list if str(x).strip()]
+        cleaned_doc = [normalize_url_or_id(x) for x in doc_list if str(x or "").strip()]
         if cleaned_doc:
             return cleaned_doc[:5]
 
@@ -227,10 +236,25 @@ def _extract_thumbs_list(req_data, video_doc=None):
         or (video_doc or {}).get("thumbnail")
         or ""
     )
-    parts = [p.strip() for p in str(raw_single).replace("\n", ",").split(",") if p.strip()]
+    parts = [normalize_url_or_id(p) for p in str(raw_single).replace("\n", ",").split(",") if p.strip()]
     if parts:
         return parts[:5]
     return [DEFAULT_THUMB_URL]
+
+
+def normalize_target_chat(raw_chat):
+    s = str(raw_chat or "").strip()
+    if not s:
+        return ""
+    if "t.me/" in s:
+        s = s.split("t.me/", 1)[1].strip("/").split("/")[0].strip()
+        if s.startswith("c/"):
+            parts = s.split("/")
+            if len(parts) >= 2 and parts[1].isdigit():
+                return f"-100{parts[1]}"
+    if s.startswith("@") or s.lstrip("-").isdigit():
+        return s
+    return "@" + s
 
 
 def build_language_keyboard():
@@ -253,19 +277,18 @@ def build_main_menu_keyboard(lang_code):
 
 
 def _send_single_notice_to_user(uid, broadcast_text, photo_input, markup):
-    clean_photo = str(photo_input or "").strip()
+    clean_photo = normalize_url_or_id(photo_input)
     if clean_photo:
-        try:
-            bot.send_photo(uid, photo=clean_photo, caption=broadcast_text, reply_markup=markup)
-            return True
-        except Exception:
-            resolved_url = resolve_media_input(clean_photo, fallback_url="")
-            if resolved_url and (resolved_url.startswith("http://") or resolved_url.startswith("https://")):
-                try:
-                    bot.send_photo(uid, photo=resolved_url, caption=broadcast_text, reply_markup=markup)
-                    return True
-                except Exception:
-                    pass
+        photo_targets = [clean_photo]
+        resolved_url = resolve_media_input(clean_photo, fallback_url="")
+        if resolved_url and resolved_url not in photo_targets:
+            photo_targets.append(resolved_url)
+        for p_target in photo_targets:
+            try:
+                bot.send_photo(uid, photo=p_target, caption=broadcast_text, reply_markup=markup)
+                return True
+            except Exception:
+                continue
     bot.send_message(uid, broadcast_text, reply_markup=markup)
     return True
 
@@ -545,12 +568,10 @@ def post_to_channel():
     try:
         req_data = request.get_json(silent=True) or {}
         video_id = str(req_data.get("video_id") or req_data.get("id") or "").strip()
-        target_chat = str(req_data.get("channel_id") or req_data.get("chat_id") or os.environ.get("CHANNEL_ID") or "").strip()
+        raw_target = req_data.get("channel_id") or req_data.get("chat_id") or os.environ.get("CHANNEL_ID") or ""
+        target_chat = normalize_target_chat(raw_target)
         custom_caption = str(req_data.get("caption") or "").strip()
-        custom_photo = str(req_data.get("photo_url") or "").strip()
-
-        if target_chat and not target_chat.startswith("@") and not target_chat.lstrip("-").isdigit():
-            target_chat = "@" + target_chat
+        custom_photo = normalize_url_or_id(req_data.get("photo_url") or "")
 
         if not video_id:
             res = jsonify({"status": "error", "message": "Video ID is required!"})
@@ -558,7 +579,7 @@ def post_to_channel():
             return res, 400
 
         if not target_chat:
-            res = jsonify({"status": "error", "message": "Channel or Group @username / ID is required!"})
+            res = jsonify({"status": "error", "message": "চ্যানেল বা গ্রুপের @username অথবা -100... Chat ID দিন!"})
             res.headers.add("Access-Control-Allow-Origin", "*")
             return res, 400
 
@@ -583,63 +604,92 @@ def post_to_channel():
             types.InlineKeyboardButton("📤 Share", url=share_url)
         )
 
+        posted_with_media = False
         if len(thumbs_list) > 1:
-            media_group = [
-                types.InputMediaPhoto(media=p, caption=caption if idx == 0 else "")
-                for idx, p in enumerate(thumbs_list[:5])
-            ]
-            bot.send_media_group(target_chat, media_group)
-            bot.send_message(target_chat, f"👇 {caption}", reply_markup=markup)
-        else:
-            bot.send_photo(
-                target_chat,
-                photo=thumbs_list[0],
-                caption=caption,
-                reply_markup=markup
-            )
+            try:
+                media_group = [
+                    types.InputMediaPhoto(media=p, caption=caption if idx == 0 else "")
+                    for idx, p in enumerate(thumbs_list[:5])
+                ]
+                bot.send_media_group(target_chat, media_group)
+                bot.send_message(target_chat, f"👇 {caption}", reply_markup=markup)
+                posted_with_media = True
+            except Exception as media_err:
+                if "chat not found" in str(media_err).lower():
+                    raise
+                print(f"Media group post fallback: {media_err}")
+
+        if not posted_with_media:
+            try:
+                bot.send_photo(
+                    target_chat,
+                    photo=thumbs_list[0],
+                    caption=caption,
+                    reply_markup=markup
+                )
+            except Exception as photo_err:
+                if "chat not found" in str(photo_err).lower():
+                    raise
+                print(f"Single photo post fallback: {photo_err}")
+                bot.send_message(
+                    target_chat,
+                    f"{caption}\n\n🔗 {deep_link}",
+                    reply_markup=markup
+                )
 
         res = jsonify({
             "status": "success",
-            "message": "চ্যানেল/গ্রুপে পোস্ট পাঠানো হয়েছে!",
+            "message": f"{target_chat}-এ পোস্ট পাঠানো হয়েছে!",
             "deep_link": deep_link
         })
         res.headers.add("Access-Control-Allow-Origin", "*")
         return res, 200
     except Exception as e:
-        res = jsonify({"status": "error", "message": str(e)})
+        err_text = str(e)
+        if "chat not found" in err_text.lower():
+            friendly_msg = (
+                f"Chat not found ({target_chat or 'unknown'}): নিশ্চিত করুন বট (@my_video8_bot) ওই চ্যানেল বা গ্রুপে "
+                f"অ্যাডমিন হিসেবে যুক্ত আছে এবং সঠিক @username অথবা -100... Chat ID দিয়েছেন।"
+            )
+        else:
+            friendly_msg = err_text
+        res = jsonify({"status": "error", "message": friendly_msg})
         res.headers.add("Access-Control-Allow-Origin", "*")
         return res, 500
 
 
 @app.route('/api/get-image/<path:file_id>', methods=['GET'])
 def get_telegram_image(file_id):
+    clean_fid = normalize_url_or_id(urllib.parse.unquote(str(file_id or "")).strip())
+    if not clean_fid:
+        res = jsonify({"status": "success", "url": DEFAULT_THUMB_URL})
+        res.headers.add("Access-Control-Allow-Origin", "*")
+        return res, 200
+
+    if clean_fid.startswith("http://") or clean_fid.startswith("https://"):
+        res = jsonify({"status": "success", "url": clean_fid})
+        res.headers.add("Access-Control-Allow-Origin", "*")
+        return res, 200
+
+    if clean_fid in _IMAGE_URL_CACHE:
+        res = jsonify({"status": "success", "url": _IMAGE_URL_CACHE[clean_fid]})
+        res.headers.add("Access-Control-Allow-Origin", "*")
+        return res, 200
+
     try:
-        clean_fid = urllib.parse.unquote(str(file_id or "")).strip()
-        if not clean_fid:
-            res = jsonify({"status": "success", "url": DEFAULT_THUMB_URL})
-            res.headers.add("Access-Control-Allow-Origin", "*")
-            return res, 200
-
-        if clean_fid.startswith("http://") or clean_fid.startswith("https://"):
-            res = jsonify({"status": "success", "url": clean_fid})
-            res.headers.add("Access-Control-Allow-Origin", "*")
-            return res, 200
-
-        if clean_fid in _IMAGE_URL_CACHE:
-            res = jsonify({"status": "success", "url": _IMAGE_URL_CACHE[clean_fid]})
-            res.headers.add("Access-Control-Allow-Origin", "*")
-            return res, 200
-
         file_info = bot.get_file(clean_fid)
-        file_url = f"https://api.telegram.org/file/bot{BOT_TOKEN}/{file_info.file_path}"
-        _IMAGE_URL_CACHE[clean_fid] = file_url
-        res = jsonify({"status": "success", "url": file_url})
-        res.headers.add("Access-Control-Allow-Origin", "*")
-        return res, 200
+        if file_info and getattr(file_info, "file_path", None):
+            file_url = f"https://api.telegram.org/file/bot{BOT_TOKEN}/{file_info.file_path}"
+            _IMAGE_URL_CACHE[clean_fid] = file_url
+            res = jsonify({"status": "success", "url": file_url})
+            res.headers.add("Access-Control-Allow-Origin", "*")
+            return res, 200
     except Exception as e:
-        res = jsonify({"status": "error", "message": str(e), "url": DEFAULT_THUMB_URL})
-        res.headers.add("Access-Control-Allow-Origin", "*")
-        return res, 200
+        print(f"get_telegram_image error for {clean_fid}: {e}")
+
+    res = jsonify({"status": "success", "url": DEFAULT_THUMB_URL})
+    res.headers.add("Access-Control-Allow-Origin", "*")
+    return res, 200
 
 
 def run_web():

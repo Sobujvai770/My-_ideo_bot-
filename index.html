@@ -353,6 +353,16 @@
         let isSendingBroadcast = false;
         let isPageLoading = false;
 
+        function normalizeImageInput(rawVal) {
+            const s = String(rawVal || "").trim();
+            if (!s) return "";
+            if (s.startsWith("http://") || s.startsWith("https://")) return s;
+            if (s.startsWith("files.catbox.moe/") || s.startsWith("i.ibb.co/") || s.startsWith("i.postimg.cc/")) {
+                return "https://" + s.replace(/^\/+/, "");
+            }
+            return s;
+        }
+
         function persistImageUrlCache() {
             try {
                 const keys = Object.keys(imageUrlCache);
@@ -376,11 +386,11 @@
         function parseThumbList(video) {
             let list = [];
             if (Array.isArray(video.thumbs) && video.thumbs.length > 0) {
-                list = video.thumbs.map(t => String(t || "").trim()).filter(Boolean);
+                list = video.thumbs.map(t => normalizeImageInput(t)).filter(Boolean);
             } else {
                 const raw = String(video.thumb_link || video.thumbnail || "").trim();
                 if (raw) {
-                    list = raw.split(/[\n,]+/).map(t => t.trim()).filter(Boolean);
+                    list = raw.split(/[\n,]+/).map(t => normalizeImageInput(t)).filter(Boolean);
                 }
             }
             return list.slice(0, 5);
@@ -553,7 +563,7 @@
         let hasOpenedDeepLinkPost = false;
 
         function getSavedChannelId() {
-            return localStorage.getItem('my_bot_target_channel') || '@akervitorsobv';
+            return localStorage.getItem('my_bot_target_channel') || '@myvideobotofficialchannel';
         }
 
         function saveChannelInputValue() {
@@ -587,7 +597,7 @@
         }
 
         async function resolveSingleThumb(thumbInput) {
-            const cleanInput = String(thumbInput || "").trim();
+            const cleanInput = normalizeImageInput(thumbInput);
             if (!cleanInput) return DEFAULT_THUMB_URL;
             if (cleanInput.startsWith("http://") || cleanInput.startsWith("https://")) {
                 return cleanInput;
@@ -598,7 +608,7 @@
 
             try {
                 const controller = new AbortController();
-                const timeoutId = setTimeout(() => controller.abort(), 8000);
+                const timeoutId = setTimeout(() => controller.abort(), 9000);
                 let imgRes = await fetch(`${API_BASE}/api/get-image/${encodeURIComponent(cleanInput)}`, {
                     cache: 'no-store',
                     signal: controller.signal
@@ -633,10 +643,10 @@
                 return `<img src="${DEFAULT_THUMB_URL}" loading="eager" decoding="async" class="w-full h-full object-cover">`;
             }
             if (validList.length === 1) {
-                return `<img src="${validList[0]}" loading="eager" decoding="async" class="w-full h-full object-cover" onerror="this.src='${DEFAULT_THUMB_URL}'">`;
+                return `<img src="${validList[0]}" loading="eager" decoding="async" class="w-full h-full object-cover" onerror="if(this.src!=='${DEFAULT_THUMB_URL}'){this.src='${DEFAULT_THUMB_URL}';}">`;
             }
             const itemsHtml = validList.slice(0, 4).map(src => `
-                <img src="${src}" loading="eager" decoding="async" class="w-full h-full object-cover border border-slate-900/50" onerror="this.src='${DEFAULT_THUMB_URL}'">
+                <img src="${src}" loading="eager" decoding="async" class="w-full h-full object-cover border border-slate-900/50" onerror="if(this.src!=='${DEFAULT_THUMB_URL}'){this.src='${DEFAULT_THUMB_URL}';}">
             `).join("");
             const extraBadge = validList.length > 4
                 ? `<div class="absolute bottom-2 right-2 bg-black/80 text-white text-[10px] font-bold px-2 py-0.5 rounded z-10">+${validList.length - 4}</div>`
@@ -970,7 +980,7 @@
             const statusEl = document.getElementById('channel-post-status');
 
             if (!channelId) {
-                alert("দয়া করে চ্যানেল বা গ্রুপের @username অথবা ID দিন!");
+                alert("দয়া করে চ্যানেল বা গ্রুপের @username অথবা -100... Chat ID দিন!");
                 return;
             }
 
@@ -1025,7 +1035,7 @@
 
         async function sendBroadcast() {
             if (isSendingBroadcast) return;
-            let photoUrl = document.getElementById('broadcast-photo').value.trim();
+            let photoUrl = normalizeImageInput(document.getElementById('broadcast-photo').value);
             let message = document.getElementById('broadcast-msg').value.trim();
             let statusEl = document.getElementById('broadcast-status');
             let btnEl = document.getElementById('broadcast-send-btn');
@@ -1082,7 +1092,7 @@
 
         async function addNewVideo() {
             let thumbRaw = document.getElementById('inp-thumb').value.trim();
-            let thumbList = thumbRaw.split(/[\n,]+/).map(t => t.trim()).filter(Boolean).slice(0, 5);
+            let thumbList = thumbRaw.split(/[\n,]+/).map(t => normalizeImageInput(t)).filter(Boolean).slice(0, 5);
             let caption = document.getElementById('inp-caption').value.trim();
             let fileId = document.getElementById('inp-videourl').value.trim();
             let adUrl = document.getElementById('inp-adurl').value.trim();
@@ -1155,7 +1165,7 @@
                 item.className = "flex items-center justify-between bg-slate-900 p-2 rounded-lg border border-slate-800 gap-2";
                 item.innerHTML = `
                     <div class="flex items-center space-x-2 overflow-hidden flex-1">
-                        <img src="${listImg}" class="w-8 h-8 rounded object-cover shrink-0" onerror="this.src='${DEFAULT_THUMB_URL}'">
+                        <img src="${listImg}" class="w-8 h-8 rounded object-cover shrink-0" onerror="if(this.src!=='${DEFAULT_THUMB_URL}'){this.src='${DEFAULT_THUMB_URL}';}">
                         <p class="text-[11px] text-slate-300 truncate">${video._originalCaption || video.caption} (${thumbs.length || 1} img)</p>
                     </div>
                     <div class="flex items-center space-x-1 shrink-0">

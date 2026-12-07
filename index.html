@@ -544,7 +544,7 @@
 
             if (videosData.length > 0) {
                 await prepareLocalizedVideos(videosData);
-                await renderVideos();
+                await renderVideos(false);
                 renderPagination();
                 renderAdminVideoList();
             }
@@ -596,20 +596,20 @@
             return startParam || null;
         }
 
-        async function resolveSingleThumb(thumbInput) {
+        async function resolveSingleThumb(thumbInput, forceFresh = false) {
             const cleanInput = normalizeImageInput(thumbInput);
             if (!cleanInput) return DEFAULT_THUMB_URL;
             if (cleanInput.startsWith("http://") || cleanInput.startsWith("https://")) {
                 return cleanInput;
             }
-            if (imageUrlCache[cleanInput] && imageUrlCache[cleanInput] !== DEFAULT_THUMB_URL) {
+            if (!forceFresh && imageUrlCache[cleanInput] && imageUrlCache[cleanInput] !== DEFAULT_THUMB_URL) {
                 return imageUrlCache[cleanInput];
             }
 
             try {
                 const controller = new AbortController();
                 const timeoutId = setTimeout(() => controller.abort(), 9000);
-                let imgRes = await fetch(`${API_BASE}/api/get-image/${encodeURIComponent(cleanInput)}`, {
+                let imgRes = await fetch(`${API_BASE}/api/get-image/${encodeURIComponent(cleanInput)}?t=` + Date.now(), {
                     cache: 'no-store',
                     signal: controller.signal
                 });
@@ -626,28 +626,55 @@
             return DEFAULT_THUMB_URL;
         }
 
-        async function resolveAllThumbs(video) {
+        async function resolveAllThumbs(video, forceFresh = false) {
             const thumbs = parseThumbList(video);
             if (thumbs.length === 0) return [DEFAULT_THUMB_URL];
             const results = [];
             for (const t of thumbs) {
-                const url = await resolveSingleThumb(t);
+                const url = await resolveSingleThumb(t, forceFresh);
                 results.push(url || DEFAULT_THUMB_URL);
             }
             return results;
         }
 
-        function buildThumbGalleryHtml(imgList) {
+        function handleThumbImgError(imgEl, rawSource) {
+            if (!imgEl) return;
+            const cleanRaw = normalizeImageInput(rawSource);
+            if (
+                cleanRaw &&
+                !cleanRaw.startsWith("http://") &&
+                !cleanRaw.startsWith("https://") &&
+                imgEl.dataset.retried !== "1"
+            ) {
+                imgEl.dataset.retried = "1";
+                delete imageUrlCache[cleanRaw];
+                resolveSingleThumb(cleanRaw, true).then((freshUrl) => {
+                    if (freshUrl && freshUrl !== DEFAULT_THUMB_URL) {
+                        imgEl.src = freshUrl;
+                    } else {
+                        imgEl.src = DEFAULT_THUMB_URL;
+                    }
+                });
+                return;
+            }
+            if (imgEl.src !== DEFAULT_THUMB_URL) {
+                imgEl.src = DEFAULT_THUMB_URL;
+            }
+        }
+
+        function buildThumbGalleryHtml(imgList, rawList = []) {
             const validList = (imgList || []).filter(Boolean).slice(0, 5);
             if (validList.length === 0) {
-                return `<img src="${DEFAULT_THUMB_URL}" loading="eager" decoding="async" class="w-full h-full object-cover">`;
+                return `<img src="${DEFAULT_THUMB_URL}" loading="eager" decoding="async" class="w-full h-full object-cover block">`;
             }
             if (validList.length === 1) {
-                return `<img src="${validList[0]}" loading="eager" decoding="async" class="w-full h-full object-cover" onerror="if(this.src!=='${DEFAULT_THUMB_URL}'){this.src='${DEFAULT_THUMB_URL}';}">`;
+                const raw0 = encodeURIComponent(rawList[0] || "");
+                return `<img src="${validList[0]}" loading="eager" decoding="async" class="w-full h-full object-cover block" onerror="handleThumbImgError(this, decodeURIComponent('${raw0}'))">`;
             }
-            const itemsHtml = validList.slice(0, 4).map(src => `
-                <img src="${src}" loading="eager" decoding="async" class="w-full h-full object-cover border border-slate-900/50" onerror="if(this.src!=='${DEFAULT_THUMB_URL}'){this.src='${DEFAULT_THUMB_URL}';}">
-            `).join("");
+            const itemsHtml = validList.slice(0, 4).map((src, idx) => {
+                const rawItem = encodeURIComponent(rawList[idx] || "");
+                return `<img src="${src}" loading="eager" decoding="async" class="w-full h-full object-cover block border border-slate-900/50" onerror="handleThumbImgError(this, decodeURIComponent('${rawItem}'))">`;
+            }).join("");
             const extraBadge = validList.length > 4
                 ? `<div class="absolute bottom-2 right-2 bg-black/80 text-white text-[10px] font-bold px-2 py-0.5 rounded z-10">+${validList.length - 4}</div>`
                 : "";
@@ -691,7 +718,7 @@
                             <div class="absolute top-2 left-2 bg-black/75 text-yellow-400 px-2 py-0.5 rounded text-[10px] font-bold z-10">
                                 ${matchedVideo.parts || '2 Parts'}
                             </div>
-                            ${buildThumbGalleryHtml(allImgs)}
+                            ${buildThumbGalleryHtml(allImgs, parseThumbList(matchedVideo))}
                             <div class="absolute bottom-2 left-2 bg-black/75 px-2 py-0.5 rounded-md text-[11px] flex items-center space-x-1 text-slate-200 z-10">
                                 <span>👁️</span>
                                 <span>${formattedViews}</span>
@@ -741,7 +768,7 @@
                 if (Array.isArray(cachedRaw) && cachedRaw.length > 0) {
                     videosData = cachedRaw;
                     totalPages = cachedPages > 0 ? cachedPages : 1;
-                    renderVideos();
+                    renderVideos(false);
                     renderPagination();
                     hideSplashScreen();
                     return true;
@@ -776,7 +803,7 @@
                 videosData = parsedList;
                 await prepareLocalizedVideos(videosData);
 
-                await renderVideos();
+                await renderVideos(true);
                 renderPagination();
                 renderAdminVideoList();
 
@@ -842,7 +869,7 @@
             }
         }
 
-        async function renderVideos() {
+        async function renderVideos(resolveRemoteThumbs = true) {
             const container = document.getElementById('video-container');
             container.innerHTML = '';
 
@@ -859,15 +886,23 @@
                     if (videoViews[video.id] === undefined) {
                         videoViews[video.id] = Math.floor(Math.random() * 200) + 300;
                     }
-                    const imgList = await resolveAllThumbs(video);
-                    video._resolvedThumbs = imgList;
-                    return { video, imgList };
+                    const rawThumbs = parseThumbList(video);
+                    let imgList;
+                    if (resolveRemoteThumbs) {
+                        imgList = await resolveAllThumbs(video);
+                        video._resolvedThumbs = imgList;
+                    } else {
+                        imgList = Array.isArray(video._resolvedThumbs) && video._resolvedThumbs.length > 0
+                            ? video._resolvedThumbs
+                            : (rawThumbs.length > 0 ? rawThumbs : [DEFAULT_THUMB_URL]);
+                    }
+                    return { video, imgList, rawThumbs };
                 }));
                 resolvedList.push(...batchResolved);
             }
 
             container.innerHTML = '';
-            resolvedList.forEach(({ video, imgList }) => {
+            resolvedList.forEach(({ video, imgList, rawThumbs }) => {
                 let totalViews = videoViews[video.id];
                 let formattedViews = totalViews > 1000 ? (totalViews / 1000).toFixed(1) + 'k' : totalViews;
                 let safeCaption = encodeURIComponent(video.caption || "");
@@ -880,7 +915,7 @@
                             <div class="absolute top-2 right-2 bg-black/70 text-yellow-400 px-2 py-0.5 rounded text-[10px] font-bold z-10">
                                 ${video.parts || '2 Parts'}
                             </div>
-                            ${buildThumbGalleryHtml(imgList)}
+                            ${buildThumbGalleryHtml(imgList, rawThumbs)}
                             <div class="absolute bottom-2 left-2 bg-black/70 px-2 py-0.5 rounded-md text-[11px] flex items-center space-x-1 text-slate-200 z-10">
                                 <span>👁️</span>
                                 <span>${formattedViews}</span>
@@ -1188,7 +1223,7 @@
                         alert("ভিডিও সফলভাবে ডিলিট করা হয়েছে!");
                         videosData = videosData.filter(v => String(v.id) !== String(id));
                         clearAllPageCaches();
-                        await renderVideos();
+                        await renderVideos(false);
                         renderAdminVideoList();
                         await fetchBotStats();
                     } else {
@@ -1205,7 +1240,12 @@
             currentUnlockedVideoId = id;
             if (videoViews[id] !== undefined) { videoViews[id] += 1; } else { videoViews[id] = 300; }
             localStorage.setItem('my_bot_real_views', JSON.stringify(videoViews));
-            renderVideos();
+
+            const viewBadgeEl = document.getElementById(`views-count-${id}`);
+            if (viewBadgeEl) {
+                const vCount = videoViews[id];
+                viewBadgeEl.innerText = vCount > 1000 ? (vCount / 1000).toFixed(1) + 'k' : vCount;
+            }
 
             const video = videosData.find(v => v.id == id);
             currentAdUrl = video ? video.ad_link : "https://pl31154034.profitablecaterpanetwork.com/82/2a/84/822a8441faf0c6e471f49615a9d36232";
